@@ -1,0 +1,57 @@
+# ─────────────────────────────────────────────────────────────
+# dsh-terms 仓库忽略清单
+# 原则：只上传插件源码、测试和公开文档；个人数据 / 诊断产物 / 第三方仓库不上传
+# ─────────────────────────────────────────────────────────────
+
+# 1) 个人运行期数据：你收的术语和写的「我的理解」都在这里，绝不外传
+.dsh/
+
+# 2) 诊断、调研与一次性构建产物（约 1.4 GB）：
+#    下载的上游 tgz、DSH app.asar 文本转储、参考插件解包、冷启动测试的 profile 副本、
+#    jsdom 测试脚手架的 node_modules、重启日志、评审报告、临时补丁/探针脚本等
+/_diag/
+
+# 3) 参考用的上游仓库 clone（SwimLabs/dsh-tree，自带 .git 和 remote）
+#    不属于本项目源码；
+/dsh-tree/
+
+# 4) 依赖与打包产物
+node_modules/
+.pnpm-store/
+*.tgz
+*.tar.gz
+
+# 5) 日志、临时文件与备份
+*.log
+*.tmp
+*.bak
+*.orig
+*.swp
+*~
+
+# 6) 本机环境变量与密钥
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# 7) 操作系统与编辑器杂项
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.code-workspace
+
+# 8) 内部资料：
+#    含本机路径 / Windows 用户名，或只对这台电脑有意义，默认只留在本地。
+#    以后若想公开其中某份，删掉对应那一行即可。
+/docs/dsh-tree-安装失败诊断.md
+/docs/dsh-tree-issue-素材.md
+/docs/术语树插件-可行性评估.md
+/docs/安全重启与续跑-方案.md
+/docs/UI组件与悬浮提示-学习路径.md
+/scripts/restart-desktop.ps1

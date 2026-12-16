@@ -1,0 +1,44 @@
+{
+  "name": "dsh-terms",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "术语树：把回复里不懂的新名词收成工作区里的知识树（术语=键，我的理解=值）。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "terms",
+    "knowledge-tree"
+  ],
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.4.0"
+  },
+  "license": "MIT"
+}
