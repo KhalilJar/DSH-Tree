@@ -55,3 +55,6 @@ desktop.ini
 /docs/安全重启与续跑-方案.md
 /docs/UI组件与悬浮提示-学习路径.md
 /scripts/restart-desktop.ps1
+
+# 9) 工程总览与个人开发路线图：只在本地维护，进度/方向/待办不随仓库发布
+/ROADMAP.md
