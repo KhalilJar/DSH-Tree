@@ -136,7 +136,7 @@ node --check client.js
 npm test                 # 先校验产物最新，再跑 Host API、客户端模块与布局测试
 ```
 
-`npm test` 会自动执行 `pretest`（`npm run check:client`）。除 `node --test` 外，开发机 `_diag/harness/`（被 `.gitignore` 忽略）里还有两套 jsdom 行为验证脚本，用来在真实 React 18 下回放收词、快捷键、Toast 等交互。
+`npm test` 会自动执行 `pretest`（`npm run check:client`）。除 `node --test` 外，开发期间还曾用 `_diag/harness/` 里的 jsdom 脚本在真实 React 18 下回放收词、快捷键、Toast 等交互；该目录属于被 `.gitignore` 忽略的临时诊断区，已随 `_diag/` 清理，不属于仓库或测试前置条件。
 
 ## 客户端源码结构
 
@@ -146,7 +146,7 @@ npm test                 # 先校验产物最新，再跑 Host API、客户端�
 - **构建器**：`tools/build-client.mjs`，无第三方依赖；递归收集 `src/client/**/*.cjs`，做语法校验与静态 `require` 检查，再生成根目录 `client.js`（带 `window.__ModuleLoader__.load({ id: 'dsh-terms', factory })` 包装和简易模块运行时，仅把 `react` 交给宿主解析）。
 - **生成物**：根目录 `client.js`，**自动生成、请勿手改**，改动会在下次构建时被覆盖；打包/安装仍只依赖这一个文件，DSH 不需要认识 `src/`。
 - **Host 端**：`index.js` 只有约 330 行，负责 `terms.json` 的读取、规整、原子写与回环 HTTP 接口，暂不再拆。
-- **测试**：`tests/terms.test.mjs` 覆盖 Host API；`tests/client-modules.test.mjs` 覆盖 `utils`、`layout`、`store.stage` 与产物同步。`_diag/harness/` 是开发机额外的 jsdom 冒烟脚本，不随仓库发布。
+- **测试**：`tests/terms.test.mjs` 覆盖 Host API；`tests/client-modules.test.mjs` 覆盖 `utils`、`layout`、`store.stage` 与产物同步。临时诊断目录 `_diag/` 不随仓库发布，已清理。
 
 ```
 src/client/
