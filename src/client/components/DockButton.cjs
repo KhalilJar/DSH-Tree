@@ -2,6 +2,7 @@
 
 const { h, useState } = require('../runtime.cjs')
 const { beacon } = require('../beacon.cjs')
+const host = require('../host/index.cjs')
 const { barIconStyle } = require('../styles.cjs')
 const { NS, TAB_ID } = require('../constants.cjs')
 const { Tip } = require('./Tip.cjs')
@@ -16,6 +17,21 @@ function DockButton(props) {
     color: hover ? 'var(--dsw-alias-label-secondary, currentColor)' : 'var(--dsw-alias-label-tertiary, currentColor)',
     background: hover ? 'var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.16))' : 'transparent',
   }
+  const onClick = () => {
+    beacon('dock.click')
+    try {
+      host.sidebar
+        .openTab(scope, TAB_ID)
+        .then((result) => {
+          if (!result.ok) beacon('dock.openTab.error', { message: result.message || '', reason: result.reason || '' })
+        })
+        .catch((error) => {
+          beacon('dock.openTab.error', { message: String((error && (error.stack || error.message)) || error).slice(0, 2000) })
+        })
+    } catch (error) {
+      beacon('dock.openTab.error', { message: String((error && (error.stack || error.message)) || error).slice(0, 2000) })
+    }
+  }
   return h(
     Tip,
     { label: t('dock.title') },
@@ -27,16 +43,7 @@ function DockButton(props) {
         style: Object.assign({}, barIconStyle, iconStyle),
         onMouseEnter: () => setHover(true),
         onMouseLeave: () => setHover(false),
-        onClick: () => {
-          beacon('dock.click')
-          try {
-            scope.sidebarRight.openTab(TAB_ID)
-          } catch (error) {
-            beacon('dock.openTab.error', {
-              message: String((error && (error.stack || error.message)) || error).slice(0, 2000),
-            })
-          }
-        },
+        onClick,
       },
       '🌿',
     ),

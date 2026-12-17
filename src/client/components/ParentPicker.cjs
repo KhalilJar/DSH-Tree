@@ -1,19 +1,20 @@
 'use strict'
 
 const { h, useState, useEffect, useMemo, useRef } = require('../runtime.cjs')
-const { s, color } = require('../styles.cjs')
 const { pathOf } = require('../domain/tree.cjs')
+const { Icon } = require('./Icon.cjs')
 
 /**
- * 层级式「挂到」选择器：弹出层底色/文字随宿主主题，按父子关系缩进成树，带子节点的行可以折叠/展开。
- * 收起的是「显示层级」，不会改变术语树的真实父子关系。
+ * 层级式「挂到」选择器：主题自适应浮层，按父子关系缩进成树，可折叠/展开子树。
+ * 收起只影响显示层级，不改真实父子关系；键盘 ↑↓/Home/End 移动，Enter/Space 选择，Esc 关闭。
  */
 function ParentPicker(props) {
   const { terms, value, onChange, t } = props
   const [open, setOpen] = useState(false)
-  const [hoverId, setHoverId] = useState(null)
   const [collapsedIds, setCollapsedIds] = useState(() => new Set())
   const wrapRef = useRef(null)
+  const triggerRef = useRef(null)
+  const popupRef = useRef(null)
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return
@@ -42,14 +43,11 @@ function ParentPicker(props) {
         children.get(pid).push(term)
       }
     }
-    const order = (a, b) =>
-      String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
-      String(a.term || '').localeCompare(String(b.term || ''))
+    const order = (a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || String(a.term || '').localeCompare(String(b.term || ''))
     roots.sort(order)
     for (const list of children.values()) list.sort(order)
     const out = []
     const seen = new Set()
-    // 被折叠父节点盖住的整棵子树：不能出现在列表里，也不能被后面的兜底逻辑当成孤儿重新挂到根级。
     const hidden = new Set()
     const hideSubtree = (term) => {
       if (hidden.has(term.id)) return
@@ -61,27 +59,17 @@ function ParentPicker(props) {
       seen.add(term.id)
       const kids = (children.get(term.id) || []).filter((kid) => !seen.has(kid.id))
       out.push({ id: term.id, term: term.term, depth, hasChildren: kids.length > 0 })
-      if (collapsedIds.has(term.id)) {
-        for (const kid of kids) hideSubtree(kid)
-      } else {
-        for (const kid of kids) walk(kid, depth + 1)
-      }
+      if (collapsedIds.has(term.id)) for (const kid of kids) hideSubtree(kid)
+      else for (const kid of kids) walk(kid, depth + 1)
     }
     for (const root of roots) walk(root, 0)
-    // 数据里有环、孤儿时兜底为顶层，避免任何术语被漏掉
-    for (const term of terms) {
-      if (!seen.has(term.id) && !hidden.has(term.id)) walk(term, 0)
-    }
+    for (const term of terms) if (!seen.has(term.id) && !hidden.has(term.id)) walk(term, 0)
     return out
   }, [terms, collapsedIds])
 
   const selectedTerm = value !== null && value !== '' ? terms.find((term) => term.id === value) : null
   const empty = value === null || (value !== '' && !selectedTerm)
-  const label = empty
-    ? t('collect.parentPlaceholder')
-    : value === ''
-      ? t('collect.root')
-      : pathOf(terms, value).join(' › ') || selectedTerm.term
+  const label = empty ? t('collect.parentPlaceholder') : value === '' ? t('collect.root') : pathOf(terms, value).join(' › ') || selectedTerm.term
 
   const toggle = (id, event) => {
     if (event) {
@@ -95,55 +83,77 @@ function ParentPicker(props) {
       return next
     })
   }
+  const closeAndFocus = () => {
+    setOpen(false)
+    const trigger = triggerRef.current
+    if (trigger && typeof trigger.focus === 'function') trigger.focus()
+  }
+  const pick = (next) => {
+    onChange(next)
+    setOpen(false)
+  }
+  const optionKeyDown = (event, select, isRoot) => {
+    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ']
+    if (keys.includes(event.key)) {
+      if (event.key === 'Enter' || event.key === ' ') {
+        if (!isRoot) return
+        event.preventDefault()
+        pick('')
+        return
+      }
+      event.preventDefault()
+      const popup = popupRef.current
+      const options = popup ? Array.from(popup.querySelectorAll('[data-picker-option]')) : []
+      const index = options.indexOf(event.currentTarget)
+      if (index < 0) return
+      let next = index
+      if (event.key === 'ArrowDown') next = Math.min(options.length - 1, index + 1)
+      if (event.key === 'ArrowUp') next = Math.max(0, index - 1)
+      if (event.key === 'Home') next = 0
+      if (event.key === 'End') next = options.length - 1
+      if (options[next] && typeof options[next].focus === 'function') options[next].focus()
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeAndFocus()
+      return
+    }
+    if (event.key === 'Tab') setOpen(false)
+    void select
+  }
 
   return h(
-    'span',
-    { ref: wrapRef, style: s.pickerWrap, 'data-dsh-terms-picker': 'true' },
+    'div',
+    { ref: wrapRef, className: 'dt-picker', 'data-dsh-terms-picker': 'true' },
     h(
       'button',
       {
-        type: 'button',
-        style: Object.assign({}, s.pickerTrigger, empty ? s.pickerTriggerEmpty : {}),
-        'aria-haspopup': 'listbox',
-        'aria-expanded': open,
-        'aria-label': t('picker.listLabel'),
-        'data-dsh-terms-picker-trigger': 'true',
+        ref: triggerRef, type: 'button', className: 'dt-picker-trigger', 'aria-haspopup': 'listbox', 'aria-expanded': open ? 'true' : 'false',
+        'aria-label': t('picker.listLabel'), 'data-dsh-terms-picker-trigger': 'true',
         onClick: () => setOpen((v) => !v),
+        onKeyDown: (event) => {
+          if (event.key === 'ArrowDown' && !open) { event.preventDefault(); setOpen(true) }
+          else if (event.key === 'Escape' && open) { event.preventDefault(); setOpen(false) }
+        },
       },
-      h('span', { style: s.pickerText }, label),
-      h('span', { style: { fontSize: '10px', opacity: 0.75, flex: '0 0 auto' } }, open ? '▴' : '▾'),
+      h('span', { className: `dt-picker-value${empty ? ' is-placeholder' : ''}` }, label),
+      h(Icon, { name: 'chevronDown', size: 13, className: 'dt-picker-chev' }),
     ),
     open
       ? h(
           'div',
-          {
-            role: 'listbox',
-            'aria-label': t('picker.listLabel'),
-            style: s.pickerPopup,
-            'data-dsh-terms-picker-popup': 'true',
-          },
+          { ref: popupRef, role: 'listbox', 'aria-label': t('picker.listLabel'), className: 'dt-picker-popup', 'data-dsh-terms-picker-popup': 'true' },
           h(
             'div',
             {
-              role: 'option',
-              'aria-selected': value === '',
-              'data-picker-option': 'root',
-              style: Object.assign({}, s.pickerOption, {
-                borderBottom: `1px solid ${color.border}`,
-                borderRadius: '4px',
-                marginBottom: '3px',
-                background: value === '' ? color.accentSoft : hoverId === '__root__' ? color.hover : 'transparent',
-              }),
-              onMouseEnter: () => setHoverId('__root__'),
-              onMouseLeave: () => setHoverId(null),
-              onClick: () => {
-                onChange('')
-                setOpen(false)
-              },
+              role: 'option', tabIndex: 0, 'aria-selected': value === '' ? 'true' : 'false', 'data-picker-option': 'root', className: 'dt-picker-opt',
+              onClick: () => pick(''), onKeyDown: (event) => optionKeyDown(event, t('collect.root'), true),
             },
-            h('span', { style: s.pickerCaretLeaf }),
-            h('span', { style: Object.assign({}, s.pickerTermText, { fontWeight: 600 }) }, '🌳 ' + t('collect.root')),
-            value === '' ? h('span', { style: s.pickerCheck }, '✓') : null,
+            h('span', { className: 'dt-picker-caret is-leaf', 'aria-hidden': 'true' }),
+            h('span', { className: 'dt-picker-opt-text', style: { fontWeight: 620, display: 'inline-flex', alignItems: 'center', gap: '6px' } }, h(Icon, { name: 'tree', size: 13, strokeWidth: 1.8 }), t('collect.root')),
+            value === '' ? h(Icon, { name: 'check', size: 13, className: 'dt-picker-check' }) : null,
           ),
           rows.map((row) => {
             const active = value === row.id
@@ -151,38 +161,25 @@ function ParentPicker(props) {
             return h(
               'div',
               {
-                key: row.id,
-                role: 'option',
-                'aria-selected': active,
-                'data-picker-option': row.id,
-                'data-depth': row.depth,
-                title: pathOf(terms, row.id).join(' › '),
-                style: Object.assign({}, s.pickerOption, {
-                  paddingLeft: 6 + row.depth * 16 + 'px',
-                  background: active ? color.accentSoft : hoverId === row.id ? color.hover : 'transparent',
-                }),
-                onMouseEnter: () => setHoverId(row.id),
-                onMouseLeave: () => setHoverId(null),
-                onClick: () => {
-                  onChange(row.id)
-                  setOpen(false)
-                },
+                key: row.id, role: 'option', tabIndex: 0, 'aria-selected': active ? 'true' : 'false', 'data-picker-option': row.id, 'data-depth': row.depth,
+                title: pathOf(terms, row.id).join(' › '), className: 'dt-picker-opt', style: { paddingLeft: `${8 + row.depth * 16}px` },
+                onClick: () => pick(row.id), onKeyDown: (event) => optionKeyDown(event, row.term, false),
               },
               row.hasChildren
                 ? h(
                     'span',
                     {
-                      'aria-hidden': 'true',
-                      'data-picker-toggle': row.id,
-                      title: t(isCollapsed ? 'picker.expand' : 'picker.collapse'),
-                      style: s.pickerCaret,
-                      onClick: (event) => toggle(row.id, event),
+                      'aria-hidden': 'true', 'data-picker-toggle': row.id, title: t(isCollapsed ? 'picker.expand' : 'picker.collapse'),
+                      className: 'dt-picker-caret', onClick: (event) => toggle(row.id, event),
+                      onKeyDown: (event) => {
+                        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); toggle(row.id, event) }
+                      },
                     },
-                    isCollapsed ? '▸' : '▾',
+                    h(Icon, { name: isCollapsed ? 'chevronRight' : 'chevronDown', size: 11, strokeWidth: 1.9 }),
                   )
-                : h('span', { style: s.pickerCaretLeaf }),
-              h('span', { style: s.pickerTermText }, row.term),
-              active ? h('span', { style: s.pickerCheck }, '✓') : null,
+                : h('span', { className: 'dt-picker-caret is-leaf', 'aria-hidden': 'true' }),
+              h('span', { className: 'dt-picker-opt-text' }, row.term),
+              active ? h(Icon, { name: 'check', size: 13, className: 'dt-picker-check' }) : null,
             )
           }),
         )

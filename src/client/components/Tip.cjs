@@ -2,13 +2,18 @@
 
 const { h, useState } = require('../runtime.cjs')
 
-/** 自绘 tooltip：和界面其它悬浮提示一个样式，替代浏览器原生 title 白框。 */
+/**
+ * 自绘 tooltip（role=tooltip，hover/focus 显示，Esc 关闭）。
+ * 通过 design.cjs 的 .dt-tip 统一成宿主深色气泡，替代浏览器原生 title 白框与自造带框按钮。
+ */
 function Tip(props) {
   const [open, setOpen] = useState(false)
+  const place = props.place === 'bottom' ? ' is-below' : ''
+  const align = props.align === 'end' ? ' is-end' : ''
   return h(
     'span',
     {
-      style: { position: 'relative', display: 'inline-flex' },
+      style: { position: 'relative', display: 'inline-flex', alignItems: 'center' },
       onMouseEnter: () => setOpen(true),
       onMouseLeave: () => setOpen(false),
       onFocus: () => setOpen(true),
@@ -18,29 +23,8 @@ function Tip(props) {
       },
     },
     props.children,
-    open
-      ? h(
-          'span',
-          {
-            role: 'tooltip',
-            style: {
-              position: 'absolute',
-              bottom: '100%',
-              left: '50%',
-              transform: 'translate(-50%, -6px)',
-              background: 'var(--dsw-alias-tooltip-bg, #1c2026)',
-              color: 'var(--dsw-alias-tooltip-label, #e8eaed)',
-              borderRadius: 'var(--dsw-radius-sm, 8px)',
-              padding: '3px 7px',
-              fontSize: '13px',
-              lineHeight: '20px',
-              whiteSpace: 'nowrap',
-              pointerEvents: 'none',
-              zIndex: 30,
-            },
-          },
-          props.label,
-        )
+    open && props.label
+      ? h('span', { role: 'tooltip', className: `dt-tip${place}${align}` }, props.label)
       : null,
   )
 }

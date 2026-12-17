@@ -5,7 +5,7 @@
  * 浏览器里由 DSH 的模块加载器提供 `react`；单测/构建时由 tools/build-client.mjs 解析这个外部依赖。
  */
 const React = require('react')
-const { useState, useEffect, useMemo, useRef, useSyncExternalStore, useCallback } = React
+const { useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, useCallback, memo } = React
 const h = React.createElement
 
-module.exports = { React, h, useState, useEffect, useMemo, useRef, useSyncExternalStore, useCallback }
+module.exports = { React, h, useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, useCallback, memo }

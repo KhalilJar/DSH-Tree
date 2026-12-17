@@ -1,320 +1,326 @@
 'use strict'
 
-const { h, useState, useEffect, useMemo, useRef, useCallback } = require('../runtime.cjs')
-const { fmt, truncate } = require('../utils.cjs')
+const { h, memo, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } = require('../runtime.cjs')
+const { CARD_W, CARD_H, ROOT_ID, buildLayout, edgePath, fitLabel } = require('../layout.cjs')
 const { chainOf } = require('../domain/tree.cjs')
-const { color, STATUS_COLOR, statusColor, s } = require('../styles.cjs')
-const { buildLayout, edgePath, CARD_W, CARD_H } = require('../layout.cjs')
+const { Icon } = require('./Icon.cjs')
+const { Tip } = require('./Tip.cjs')
 
-/* ─────────── 树图组件 ─────────── */
+const STATUS_FILL = { draft: 'var(--dt-amber)', learning: 'var(--dt-accent)', known: 'var(--dt-green)' }
+const TRACK_X = 16
+const TRACK_W = CARD_W - 32
 
+function trace(kind) {
+  if (typeof window !== 'undefined' && Array.isArray(window.__DSH_TERMS_RENDER_LOG__)) window.__DSH_TERMS_RENDER_LOG__.push(kind)
+}
+
+/** 2px 子树三态分段掌握条：草稿 / 学习中 / 已掌握按比例排布。 */
+function ProgressBar(props) {
+  const { progress } = props
+  if (!progress || !progress.total) return null
+  const parts = [
+    { key: 'known', count: progress.known, fill: STATUS_FILL.known },
+    { key: 'learning', count: progress.learning, fill: STATUS_FILL.learning },
+    { key: 'draft', count: progress.draft, fill: STATUS_FILL.draft },
+  ].filter((part) => part.count > 0)
+  const usable = TRACK_W - Math.max(0, parts.length - 1) * 2
+  let x = TRACK_X
+  const rects = parts.map((part, index) => {
+    const width = Math.max(2, (usable * part.count) / progress.total)
+    const rect = h('rect', { key: part.key, x, y: 43, width: Math.round(width * 100) / 100, height: 3, rx: 1.5, fill: part.fill })
+    x += width + 2
+    void index
+    return rect
+  })
+  return h('g', { 'data-node-progress': `${progress.draft}/${progress.learning}/${progress.known}` }, h('rect', { x: TRACK_X, y: 43, width: TRACK_W, height: 3, rx: 1.5, fill: 'color-mix(in srgb, var(--dt-ink3) 17%, transparent)' }), rects)
+}
+
+/**
+ * 单个节点卡（纯展示 + React.memo）。缩放/平移只改外层 SVG 尺寸，不让卡片重渲染；
+ * 选中/焦点/链路变化只影响 props 改变的那些卡片。
+ */
+const GraphNode = memo(function GraphNode(props) {
+  const { node, t, selected, focused, onChain, onSelect, onToggleFocus, onQuickAdd } = props
+  trace(`node:${node.id}`)
+  const virtual = node.virtual
+  const term = node.term || {}
+  const status = term.status === 'learning' || term.status === 'known' ? term.status : 'draft'
+  const statusLabel = t(`status.${status}`)
+  const statusColor = STATUS_FILL[status]
+  const rawTitle = virtual ? t('graph.root') : String(term.term || '')
+  const titleMax = CARD_W - 32 - (focused && !virtual ? 44 : 0)
+  const title = fitLabel(rawTitle, titleMax, 13)
+  const childCount = node.childIds ? node.childIds.length : 0
+  const hasNote = !!(term.note && String(term.note).trim())
+  const metaLeft = virtual
+    ? t('graph.rootMeta', { n: node.progress ? node.progress.total : 0 })
+    : [childCount > 0 ? t('node.children', { n: childCount }) : '', hasNote ? t('node.hasNote') : ''].filter(Boolean).join(' · ')
+  const fill = virtual
+    ? 'color-mix(in srgb, var(--dt-accent) 12%, var(--dt-elevated))'
+    : selected
+      ? 'color-mix(in srgb, var(--dt-accent) 10%, var(--dt-elevated))'
+      : onChain
+        ? 'color-mix(in srgb, var(--dt-accent) 6%, var(--dt-elevated))'
+        : 'color-mix(in srgb, var(--dt-elevated) 64%, var(--dt-surface))'
+  const stroke = virtual
+    ? 'color-mix(in srgb, var(--dt-accent) 46%, var(--dt-line))'
+    : selected
+      ? 'color-mix(in srgb, var(--dt-accent) 78%, var(--dt-line))'
+      : onChain || focused
+        ? 'color-mix(in srgb, var(--dt-accent) 40%, var(--dt-line))'
+        : `color-mix(in srgb, ${statusColor} 30%, var(--dt-line))`
+  const activate = () => onSelect(virtual ? null : node.id)
+  const aria = `${rawTitle}${virtual ? '' : `，${statusLabel}`}${childCount ? `，${t('node.children', { n: childCount })}` : ''}${focused ? `，${t('focus.label')}` : ''}`
+  return h(
+    'g',
+    {
+      className: 'dt-node', transform: `translate(${node.x} ${node.y})`, 'data-term-node': node.id,
+      role: 'button', tabIndex: 0, 'aria-label': aria, 'aria-pressed': !virtual && selected ? 'true' : 'false',
+      onClick: (event) => { event.stopPropagation(); activate() },
+      onKeyDown: (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); activate() }
+        if (event.key === 'f' || event.key === 'F') { event.preventDefault(); event.stopPropagation(); onToggleFocus(node.id) }
+      },
+    },
+    selected ? h('rect', { x: -4, y: -4, width: CARD_W + 8, height: CARD_H + 8, rx: 18, fill: 'none', stroke: 'color-mix(in srgb, var(--dt-accent) 26%, transparent)', strokeWidth: 5 }) : null,
+    virtual
+      ? h('rect', { x: 0, y: 0, width: CARD_W, height: CARD_H, rx: 15, fill, stroke, strokeWidth: 1.25, strokeDasharray: '5 4' })
+      : h('rect', { x: 0, y: 0, width: CARD_W, height: CARD_H, rx: 14, fill, stroke, strokeWidth: selected ? 1.6 : 1.1 }),
+    focused ? h('rect', { x: 3, y: 3, width: CARD_W - 6, height: CARD_H - 6, rx: 11.5, fill: 'none', stroke: 'color-mix(in srgb, var(--dt-accent) 34%, transparent)', strokeWidth: 1 }) : null,
+    h('circle', { cx: 20, cy: 23, r: virtual ? 4.2 : 3.8, fill: virtual ? 'var(--dt-accent)' : statusColor, stroke: 'none' }),
+    virtual ? h('circle', { cx: 20, cy: 23, r: 7, fill: 'none', stroke: 'color-mix(in srgb, var(--dt-accent) 30%, transparent)', strokeWidth: 1, strokeDasharray: '2 2' }) : null,
+    h('text', { x: 32, y: 27, fontSize: 13, fontWeight: 660, fill: 'var(--dt-ink)', letterSpacing: '.01em' }, title),
+    focused
+      ? h(
+          'g',
+          null,
+          h('rect', { x: CARD_W - 50, y: 12, width: 38, height: 17, rx: 8.5, fill: 'color-mix(in srgb, var(--dt-accent) 17%, transparent)', stroke: 'color-mix(in srgb, var(--dt-accent) 36%, transparent)', strokeWidth: 1 }),
+          h('text', { x: CARD_W - 31, y: 24, fontSize: 9, fontWeight: 650, fill: 'var(--dt-accent)', textAnchor: 'middle', letterSpacing: '.04em' }, t('graph.focusBadge')),
+        )
+      : null,
+    h(ProgressBar, { progress: node.progress }),
+    metaLeft ? h('text', { x: 16, y: 66, fontSize: 10.2, fontWeight: 480, fill: 'var(--dt-ink3)' }, fitLabel(metaLeft, focused && !virtual ? 100 : 116, 10.2)) : null,
+    virtual
+      ? null
+      : h('text', { x: CARD_W - 16, y: 66, fontSize: 10.2, fontWeight: 620, fill: statusColor, textAnchor: 'end' }, statusLabel),
+    onQuickAdd
+      ? h(
+          'g',
+          {
+            className: 'dt-node-add', 'data-node-quick-add': node.id, role: 'button', 'aria-label': `${t('collect.title')} · ${rawTitle}`,
+            transform: `translate(${CARD_W - 1} ${CARD_H / 2})`,
+            onPointerDown: (event) => event.stopPropagation(),
+            onClick: (event) => { event.stopPropagation(); onQuickAdd(node.id) },
+          },
+          h('circle', { cx: 0, cy: 0, r: 10.5, fill: 'var(--dt-accent)', stroke: 'var(--dt-canvas-ring, var(--dt-base))', strokeWidth: 2 }),
+          h('path', { d: 'M -3.6 0 H 3.6 M 0 -3.6 V 3.6', stroke: 'var(--dt-oncolor)', strokeWidth: 1.6, strokeLinecap: 'round', fill: 'none' }),
+        )
+      : null,
+  )
+})
+
+/** 场景层（React.memo）：仅布局 / 选中 / 焦点 / 文案变化才重算边和卡片。 */
+const GraphScene = memo(function GraphScene(props) {
+  const { layout, t, selectedId, focusId, activeChain, onSelect, onToggleFocus, onQuickAdd } = props
+  trace('scene')
+  return h(
+    'svg',
+    {
+      className: 'dt-graph-svg', width: Math.round(layout.width), height: Math.round(layout.height), viewBox: `0 0 ${layout.width} ${layout.height}`,
+      role: 'group', 'aria-label': t('graph.label'), style: { display: 'block', userSelect: 'none' }, 'data-dsh-terms-graph': 'true',
+    },
+    h(
+      'g',
+      { fill: 'none', strokeLinecap: 'round' },
+      layout.edges.map((edge) => {
+        const active = activeChain.has(edge.from.id) && activeChain.has(edge.to.id)
+        const childStatus = edge.to.term && edge.to.term.status
+        const base = STATUS_FILL[childStatus] || 'var(--dt-ink3)'
+        return h('path', {
+          key: edge.key, d: edgePath(edge.from, edge.to), 'data-edge': edge.key,
+          stroke: active ? 'color-mix(in srgb, var(--dt-accent) 82%, var(--dt-elevated))' : `color-mix(in srgb, ${base} 36%, var(--dt-line2))`,
+          strokeWidth: active ? 2.1 : 1.45, opacity: active ? 1 : 0.8, 'data-active-edge': active ? 'true' : 'false',
+        })
+      }),
+    ),
+    layout.nodes.map((node) => {
+      const virtual = node.virtual
+      const selected = !virtual && node.id === selectedId
+      const focused = !virtual && node.id === focusId
+      return h(GraphNode, {
+        key: node.id, node, t, selected, focused, onChain: activeChain.has(node.id),
+        onSelect, onToggleFocus, onQuickAdd,
+      })
+    }),
+  )
+})
+
+/**
+ * 画布外壳：负责视口手势（滚轮上下 / Shift+滚轮左右 / Ctrl+滚轮锚点缩放 / 左键拖动 / 双击空白复位）。
+ * 自身缩放重渲染不会把脏更新传播进场景与卡片；删除全部 ±/⤢ 按钮，仅保留角落状态胶囊（比例 + 适应 + 手势帮助）。
+ */
 function TermGraph(props) {
-  // WS1：纯展示组件。选中 / 切换焦点只通过回调交给容器，不直接访问 store 或网络。
-  const { doc, t, onSelect, onToggleFocus } = props
-  const layout = useMemo(() => buildLayout(doc.terms), [doc.terms])
+  const { doc, t, onSelect, onToggleFocus, onQuickAdd } = props
+  const layout = useMemo(() => buildLayout(doc.terms || []), [doc.terms])
   const [zoom, setZoom] = useState(1)
+  const [, setDragging] = useState(false)
   const scrollerRef = useRef(null)
   const dragRef = useRef(null)
+  const zoomRef = useRef(1)
+  const anchorRef = useRef(null)
+  zoomRef.current = zoom
 
-  const chain = useMemo(
-    () => (doc.focusId ? chainOf(doc.terms, doc.focusId) : new Set()),
-    [doc.terms, doc.focusId],
-  )
+  const chain = useMemo(() => {
+    const start = doc.selectedId || doc.focusId
+    const out = start ? chainOf(doc.terms || [], start) : new Set()
+    if (start) out.add(ROOT_ID)
+    return out
+  }, [doc.terms, doc.selectedId, doc.focusId])
 
   const fit = useCallback(() => {
     const el = scrollerRef.current
-    if (!el) return
-    zoomAnchorRef.current = null
-    const usable = Math.max(120, el.clientWidth - 12)
-    const next = Math.min(1.15, Math.max(0.5, usable / layout.width))
+    if (!el || !layout.nodes.length) return
+    anchorRef.current = null
+    const usable = Math.max(160, (el.clientWidth || 640) - 28)
+    const next = Math.min(1.08, Math.max(0.42, usable / layout.width))
+    zoomRef.current = next
     setZoom(Number(next.toFixed(2)))
-  }, [layout.width])
+  }, [layout.width, layout.nodes.length])
+
+  useEffect(() => { fit() }, [fit])
 
   useEffect(() => {
-    fit()
-  }, [fit])
-
-  const onPointerDown = (event) => {
     const el = scrollerRef.current
-    if (!el || event.button !== 0) return
-    dragRef.current = {
-      x: event.clientX,
-      y: event.clientY,
-      left: el.scrollLeft,
-      top: el.scrollTop,
-      moved: false,
-    }
-  }
-  const onPointerMove = (event) => {
-    const el = scrollerRef.current
-    const drag = dragRef.current
-    if (!el || !drag) return
-    const dx = event.clientX - drag.x
-    const dy = event.clientY - drag.y
-    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true
-    el.scrollLeft = drag.left - dx
-    el.scrollTop = drag.top - dy
-  }
-  const endDrag = () => {
-    /* 拖动状态留给随后的 click 判定；pointerdown 会重新覆盖。 */
-  }
-  const consumeDrag = () => {
-    const moved = Boolean(dragRef.current && dragRef.current.moved)
-    dragRef.current = null
-    return moved
-  }
-
-  // 滚轮：默认上下滑动；Shift+滚轮左右滑动；Ctrl+滚轮以光标为中心缩放（只缩树图，不缩整个页面）。
-  // React 的 onWheel 在应用根节点是 passive 委托，preventDefault 不生效，宿主仍会滚动/缩放；
-  // 所以用 wheelRef 保存最新处理函数，在 effect 里对真实滚动容器原生 addEventListener('wheel', …, { passive: false })。
-  const zoomAnchorRef = useRef(null)
-  const zoomRef = useRef(zoom)
-  zoomRef.current = zoom
-  const wheelRef = useRef(null)
-  wheelRef.current = (event) => {
-    const el = scrollerRef.current
-    if (!el) return
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight || 800 : 1
-    const dx = event.deltaX * unit
-    const dy = event.deltaY * unit
-    if (event.ctrlKey) {
+    if (!el || typeof el.addEventListener !== 'function') return
+    const onWheel = (event) => {
       event.preventDefault()
-      if (!dy) return
-      const current = zoomRef.current
-      const rect = el.getBoundingClientRect()
-      const px = event.clientX - rect.left
-      const py = event.clientY - rect.top
-      zoomAnchorRef.current = {
-        px,
-        py,
-        wx: (el.scrollLeft + px) / current,
-        wy: (el.scrollTop + py) / current,
+      if (event.ctrlKey || event.metaKey) {
+        const rect = el.getBoundingClientRect()
+        const px = event.clientX - rect.left
+        const py = event.clientY - rect.top
+        const current = zoomRef.current
+        anchorRef.current = { px, py, wx: (el.scrollLeft + px) / current, wy: (el.scrollTop + py) / current }
+        const raw = event.deltaY !== 0 ? event.deltaY : event.deltaX
+        const factor = raw < 0 ? 1.12 : 1 / 1.12
+        const next = Math.min(2.6, Math.max(0.35, current * factor))
+        zoomRef.current = next
+        setZoom(Number(next.toFixed(3)))
+        return
       }
-      const factor = dy < 0 ? 1.12 : 1 / 1.12
-      setZoom((value) => Math.min(2.4, Math.max(0.35, Number((value * factor).toFixed(3)))))
-      return
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, el.clientHeight) : 1
+      const dx = (event.deltaX || 0) * unit
+      const dy = (event.deltaY || 0) * unit
+      if (event.shiftKey) el.scrollLeft += dy !== 0 ? dy : dx
+      else if (Math.abs(dx) > Math.abs(dy)) el.scrollLeft += dx
+      else el.scrollTop += dy
     }
-    if (event.shiftKey) {
-      const delta = dy !== 0 ? dy : dx
-      if (!delta) return
-      event.preventDefault()
-      el.scrollLeft += delta
-      return
-    }
-    if (!dx && !dy) return
-    event.preventDefault()
-    if (dy) el.scrollTop += dy
-    if (dx) el.scrollLeft += dx
-  }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollerRef.current
-    if (!el) return undefined
-    const listener = (event) => {
-      if (wheelRef.current) wheelRef.current(event)
-    }
-    el.addEventListener('wheel', listener, { passive: false })
-    return () => el.removeEventListener('wheel', listener)
-  }, [layout.nodes.length])
-
-  // 缩放后把光标下的点钉回原处。
-  useEffect(() => {
-    const el = scrollerRef.current
-    const anchor = zoomAnchorRef.current
+    const anchor = anchorRef.current
     if (!el || !anchor) return
     el.scrollLeft = anchor.wx * zoom - anchor.px
     el.scrollTop = anchor.wy * zoom - anchor.py
   }, [zoom])
 
-  if (layout.nodes.length === 0) {
-    return h(
-      'div',
-      {
-        style: {
-          border: `1px dashed ${color.border}`,
-          borderRadius: '10px',
-          padding: '22px 16px',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: '6px',
-          textAlign: 'center',
-          flex: '0 0 auto',
-          background: color.surface,
-        },
-      },
-      h('div', { style: { fontSize: '22px', lineHeight: 1 } }, '🌱'),
-      h('div', { style: { fontWeight: 600 } }, t('graph.empty.title')),
-      h('div', { style: s.muted }, t('graph.empty.hint')),
-    )
+  const endDrag = useCallback(() => {
+    dragRef.current = null
+    setDragging(false)
+  }, [])
+  const onPointerDown = useCallback((event) => {
+    if (event.button !== 0 || !event.currentTarget) return
+    dragRef.current = {
+      x: event.clientX, y: event.clientY, left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop,
+      moved: false, id: event.pointerId, el: event.currentTarget,
+    }
+  }, [])
+  const onPointerMove = useCallback((event) => {
+    const drag = dragRef.current
+    if (!drag) return
+    const dx = event.clientX - drag.x
+    const dy = event.clientY - drag.y
+    if (!drag.moved && Math.hypot(dx, dy) > 4) {
+      drag.moved = true
+      setDragging(true)
+      try { if (drag.el.setPointerCapture && drag.id !== undefined) drag.el.setPointerCapture(drag.id) } catch { /* 可选指针捕获 */ }
+    }
+    if (drag.moved) {
+      drag.el.scrollLeft = drag.left - dx
+      drag.el.scrollTop = drag.top - dy
+    }
+  }, [])
+  const consumeDrag = useCallback(() => {
+    const drag = dragRef.current
+    const moved = !!(drag && drag.moved)
+    if (drag) dragRef.current = null
+    setDragging(false)
+    return moved
+  }, [])
+  const handleClick = useCallback((event) => {
+    const moved = consumeDrag()
+    if (moved) return
+    if (event.target && event.target.closest && event.target.closest('[data-term-node]')) return
+    onSelect(null)
+  }, [consumeDrag, onSelect])
+  const handleDoubleClick = useCallback((event) => {
+    if (event.target && event.target.closest && event.target.closest('[data-term-node]')) return
+    fit()
+  }, [fit])
+
+  const focusTerm = doc.focusId ? (doc.terms || []).find((term) => term.id === doc.focusId) : null
+  const focusPath = useMemo(() => {
+    if (!focusTerm) return ''
+    const byId = new Map((doc.terms || []).map((term) => [term.id, term]))
+    const names = []
+    const seen = new Set()
+    let current = focusTerm
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id)
+      names.unshift(current.term)
+      current = current.parentId ? byId.get(current.parentId) : null
+    }
+    return names.join(' › ')
+  }, [focusTerm, doc.terms])
+
+  const scrollerProps = {
+    ref: scrollerRef, className: 'dt-graph', style: { cursor: dragRef.current && dragRef.current.moved ? 'grabbing' : undefined },
+    onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, onPointerLeave: (event) => { if (dragRef.current) endDrag(event) },
+    onClick: handleClick, onDoubleClick: handleDoubleClick, 'data-dsh-terms-scroller': 'true',
   }
 
-  const statusLabel = (status) => t(`status.${status}`)
+  if (!layout.nodes.length) {
+    return h(
+      'div',
+      { className: 'dt-graph-shell', 'data-dsh-terms-empty': 'true' },
+      h(
+        'div',
+        { className: 'dt-empty' },
+        h('div', { className: 'dt-empty-art' }, h(Icon, { name: 'tree', size: 38, strokeWidth: 1.4 })),
+        h('div', { className: 'dt-empty-title' }, t('graph.empty.title')),
+        h('div', { className: 'dt-empty-hint' }, t('graph.empty.hint')),
+        h('button', { type: 'button', className: 'dt-btn is-accent', 'data-dsh-terms-empty-cta': 'true', onClick: (event) => { event.stopPropagation(); if (onQuickAdd) onQuickAdd(ROOT_ID) } }, h(Icon, { name: 'plus', size: 14, strokeWidth: 2 }), t('graph.empty.cta')),
+      ),
+    )
+  }
 
   return h(
     'div',
-    { style: { display: 'flex', flexDirection: 'column', gap: '6px', minHeight: 0, flex: '1 1 auto' } },
+    { className: 'dt-graph-shell' },
+    h('div', Object.assign({}, scrollerProps, { 'data-zoom': String(zoom) }), h(GraphScene, { layout, t, selectedId: doc.selectedId, focusId: doc.focusId, activeChain: chain, onSelect, onToggleFocus, onQuickAdd })),
+    focusTerm
+      ? h('div', { className: 'dt-float-tag', 'data-dsh-terms-float-focus': 'true' }, h(Icon, { name: 'target', size: 12, strokeWidth: 1.8, style: { color: 'var(--dt-accent)', flex: '0 0 auto' } }), h('span', null, t('focus.label')), h('b', null, focusPath || focusTerm.term))
+      : null,
     h(
       'div',
-      { style: s.row },
-      h('span', { style: s.muted }, t('graph.hint')),
-      h('span', { style: Object.assign({}, s.muted, { marginLeft: 'auto' }) }, `${Math.round(zoom * 100)}%`),
+      { className: 'dt-zoom', 'data-dsh-terms-zoom': 'true', role: 'group', 'aria-label': t('graph.zoomIn') },
+      h('span', { className: 'dt-zoom-pct', 'data-zoom-pct': 'true', 'aria-live': 'polite' }, `${Math.round(zoom * 100)}%`),
+      h('button', { type: 'button', className: 'dt-zoom-btn', 'data-dsh-terms-fit': 'true', onClick: (event) => { event.stopPropagation(); fit() } }, t('graph.fit')),
+      h(Tip, { label: t('graph.hint'), align: 'end' }, h('button', { type: 'button', className: 'dt-zoom-btn', 'aria-label': t('graph.helpAria'), onClick: (event) => event.stopPropagation() }, h(Icon, { name: 'help', size: 13 }))),
     ),
-    h(
-      'div',
-      {
-        ref: scrollerRef,
-        style: s.graphWrap,
-        onPointerDown,
-        onPointerMove,
-        onPointerUp: endDrag,
-        onPointerLeave: endDrag,
-        onDoubleClick: (event) => {
-          const target = event.target
-          if (target && typeof target.closest === 'function' && target.closest('[data-term-node]')) return
-          event.stopPropagation()
-          fit()
-        },
-        onClick: () => {
-          const moved = consumeDrag()
-          if (!moved && doc.selectedId && onSelect) onSelect(null)
-        },
-      },
-      h(
-        'svg',
-        {
-          width: Math.round(layout.width * zoom),
-          height: Math.round(layout.height * zoom),
-          viewBox: `0 0 ${layout.width} ${layout.height}`,
-          style: { display: 'block', userSelect: 'none' },
-          onClick: (event) => event.stopPropagation(),
-        },
-        h(
-          'defs',
-          null,
-          h(
-            'filter',
-            { id: 'dsh-terms-glow', x: '-30%', y: '-40%', width: '160%', height: '180%' },
-            h('feGaussianBlur', { stdDeviation: '2.6', result: 'blur' }),
-            h('feMerge', null, h('feMergeNode', { in: 'blur' }), h('feMergeNode', { in: 'SourceGraphic' })),
-          ),
-        ),
-        layout.edges.map((edge) => {
-          const onChain = chain.has(edge.to.id) && chain.has(edge.from.id)
-          const base = edge.to.virtual
-            ? color.borderStrong
-            : (STATUS_COLOR[edge.to.term && edge.to.term.status] || STATUS_COLOR.draft).edge
-          return h('path', {
-            key: edge.key,
-            d: edgePath(edge.from, edge.to),
-            fill: 'none',
-            stroke: onChain ? color.accent : base,
-            strokeWidth: onChain ? 2.2 : 1.6,
-            strokeLinecap: 'round',
-            opacity: onChain ? 0.95 : 0.78,
-          })
-        }),
-        layout.nodes.map((node) => {
-          const isRoot = node.virtual
-          const term = node.term
-          const status = term ? term.status : null
-          const tint = isRoot ? color.accent : statusColor(status)
-          const selected = !isRoot && doc.selectedId === node.id
-          const focused = !isRoot && doc.focusId === node.id
-          const childCount = node.childIds.length
-          const meta = isRoot
-            ? fmt(t('graph.rootMeta'), { n: layout.rootCount })
-            : `${statusLabel(status)} · ${fmt(t('node.children'), { n: childCount })}${term.note ? ' · ' + t('node.hasNote') : ''}`
-          return h(
-            'g',
-            {
-              key: node.id,
-              'data-term-node': '1',
-              transform: `translate(${node.x}, ${node.y})`,
-              style: { cursor: 'pointer' },
-              onClick: (event) => {
-                event.stopPropagation()
-                const moved = consumeDrag()
-                if (moved) return
-                if (isRoot) {
-                  if (onSelect) onSelect(null)
-                } else if (onSelect) {
-                  onSelect(node.id)
-                }
-              },
-              onDoubleClick: (event) => {
-                event.stopPropagation()
-                if (!isRoot && onToggleFocus) onToggleFocus(node.id)
-              },
-            },
-            focused
-              ? h('rect', {
-                  x: -3,
-                  y: -3,
-                  width: CARD_W + 6,
-                  height: CARD_H + 6,
-                  rx: 13,
-                  fill: 'none',
-                  stroke: color.accent,
-                  strokeWidth: 1.2,
-                  opacity: 0.8,
-                  filter: 'url(#dsh-terms-glow)',
-                })
-              : null,
-            h('rect', {
-              x: 0,
-              y: 0,
-              width: CARD_W,
-              height: CARD_H,
-              rx: 10,
-              fill: isRoot ? color.accentSoft : color.hover,
-              stroke: isRoot ? color.accent : tint,
-              strokeWidth: selected || focused ? 1.8 : 1.3,
-              strokeDasharray: isRoot ? '4 3' : undefined,
-            }),
-            isRoot
-              ? h(
-                  'text',
-                  { x: 14, y: 22, fill: color.text, fontSize: 12.5, fontWeight: 700 },
-                  `🌳 ${t('graph.root')}`,
-                )
-              : h('circle', { cx: 15, cy: 18, r: 4, fill: tint }),
-            isRoot
-              ? h('text', { x: 14, y: 40, fill: color.muted, fontSize: 10.5 }, meta)
-              : h(
-                  'text',
-                  { x: 25, y: 22, fill: color.text, fontSize: 12.5, fontWeight: selected || focused ? 650 : 550 },
-                  truncate(term.term, CARD_W),
-                ),
-            isRoot
-              ? null
-              : h('text', { x: 14, y: 40, fill: color.muted, fontSize: 10.2 }, meta),
-          )
-        }),
-      ),
-    ),
-    h(
-      'div',
-      { style: s.legend },
-      h('span', { style: s.muted }, t('graph.legend')),
-      ['draft', 'learning', 'known'].map((status) =>
-        h(
-          'span',
-          { key: status, style: s.legendItem },
-          h('span', {
-            style: {
-              width: '7px',
-              height: '7px',
-              borderRadius: '50%',
-              background: statusColor(status),
-              display: 'inline-block',
-            },
-          }),
-          t(`status.${status}`),
-        ),
-      ),
-      ),
-    )
-  }
+  )
+}
 
 module.exports = { TermGraph }
