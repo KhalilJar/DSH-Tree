@@ -2,7 +2,7 @@
 
 const { h, useState } = require('../runtime.cjs')
 const { beacon } = require('../beacon.cjs')
-const { store } = require('../store.cjs')
+const { store } = require('../runtime/terms.cjs')
 const { resolveWorkspaceRoot } = require('../session.cjs')
 const { barIconStyle } = require('../styles.cjs')
 const { NS, TAB_ID } = require('../constants.cjs')

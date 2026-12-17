@@ -1,11 +1,11 @@
 'use strict'
 
 const { h, useState, useEffect, useMemo, useRef } = require('../runtime.cjs')
-const { s } = require('../styles.cjs')
-const { pathOf } = require('../utils.cjs')
+const { s, color } = require('../styles.cjs')
+const { pathOf } = require('../domain/tree.cjs')
 
 /**
- * 层级式「挂到」选择器：弹出层白底黑字，按父子关系缩进成树，带子节点的行可以折叠/展开。
+ * 层级式「挂到」选择器：弹出层底色/文字随宿主主题，按父子关系缩进成树，带子节点的行可以折叠/展开。
  * 收起的是「显示层级」，不会改变术语树的真实父子关系。
  */
 function ParentPicker(props) {
@@ -129,10 +129,10 @@ function ParentPicker(props) {
               'aria-selected': value === '',
               'data-picker-option': 'root',
               style: Object.assign({}, s.pickerOption, {
-                borderBottom: '1px solid #e5e7eb',
+                borderBottom: `1px solid ${color.border}`,
                 borderRadius: '4px',
                 marginBottom: '3px',
-                background: value === '' ? '#e8f0fe' : hoverId === '__root__' ? '#eef4ff' : 'transparent',
+                background: value === '' ? color.accentSoft : hoverId === '__root__' ? color.hover : 'transparent',
               }),
               onMouseEnter: () => setHoverId('__root__'),
               onMouseLeave: () => setHoverId(null),
@@ -159,7 +159,7 @@ function ParentPicker(props) {
                 title: pathOf(terms, row.id).join(' › '),
                 style: Object.assign({}, s.pickerOption, {
                   paddingLeft: 6 + row.depth * 16 + 'px',
-                  background: active ? '#e8f0fe' : hoverId === row.id ? '#eef4ff' : 'transparent',
+                  background: active ? color.accentSoft : hoverId === row.id ? color.hover : 'transparent',
                 }),
                 onMouseEnter: () => setHoverId(row.id),
                 onMouseLeave: () => setHoverId(null),

@@ -1,7 +1,7 @@
 'use strict'
 
 const { useMemo, useSyncExternalStore } = require('./runtime.cjs')
-const { store } = require('./store.cjs')
+const { store } = require('./runtime/terms.cjs')
 const { errText } = require('./utils.cjs')
 
 /* 工作区 / 会话读取：解析当前会话的 cwd、会话标题，以及界面跳转。 */

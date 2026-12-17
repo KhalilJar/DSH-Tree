@@ -2,7 +2,7 @@
 
 const { h } = require('../runtime.cjs')
 const { beacon } = require('../beacon.cjs')
-const { store } = require('../store.cjs')
+const { store } = require('../runtime/terms.cjs')
 const { resolveWorkspaceRoot } = require('../session.cjs')
 const { pendingSelectionText } = require('../selection.cjs')
 const { NS, TAB_ID } = require('../constants.cjs')

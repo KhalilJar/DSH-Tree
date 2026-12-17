@@ -5,7 +5,7 @@
 > 起因：一轮回答丢出 3 个新名词，你手动一问一答，下一轮又冒出 3 个——回头全忘了谁挂在谁下面。
 > 这个插件让你把名词从回复里「摘」下来，按父子关系攒成树，每个节点再补上自己的一句话理解。
 
-完整操作说明、手势表、数据结构和接口错误码见 [使用手册](docs/dsh-terms-使用手册.md)；客户端源码结构与多模块协作约定见 [客户端模块化架构](docs/客户端模块化架构.md)。
+完整操作说明、手势表、数据结构和接口错误码见 [使用手册](docs/dsh-terms-使用手册.md)；客户端分层、依赖规则与维护清单见 [客户端模块化架构](docs/客户端模块化架构.md)。
 
 ## 功能
 
@@ -107,7 +107,7 @@ Client 通过 `ctx.locale.register('dsh-terms', { zh: ZH, en: EN })` 注册字�
 本地目录安装（推荐，方便改代码）：
 
 ```
-plugin_manager install_bundle → target: "D:\DSH-Tree"   # 本仓库根目录，即 package.json 所在目录
+plugin_manager install_bundle → target: "<本仓库根目录>"   # 解析到包含 package.json 的目录
 ```
 
 安装后到插件页启用。修改客户端源码后要先运行 `npm run build:client` 重新生成根目录的 `client.js`（不要直接改生成物）；`client.js` 更新后当前桌面端会自动热重载，若界面没有更新，刷新页面或重启应用即可。
@@ -127,40 +127,85 @@ POST 的请求体是 `{ cwd, doc }`，语义为**整树覆盖**：成功时 Host
 
 ## 自测
 
+在仓库根目录（`package.json` 所在目录）的 PowerShell 中：
+
 ```powershell
-cd D:\DSH-Tree
 node --check index.js
-npm run build:client     # 从 src/client/**/*.cjs 生成 client.js
+npm run build:client     # 从 src/client/**/*.cjs 生成根 client.js
 npm run check:client     # 只校验 client.js 是否最新，不写盘
 node --check client.js
-npm test                 # 先校验产物最新，再跑 Host API、客户端模块与布局测试
+npm test                 # 先校验产物最新，再跑 Node 测试
 ```
 
-`npm test` 会自动执行 `pretest`（`npm run check:client`）。除 `node --test` 外，开发期间还曾用 `_diag/harness/` 里的 jsdom 脚本在真实 React 18 下回放收词、快捷键、Toast 等交互；该目录属于被 `.gitignore` 忽略的临时诊断区，已随 `_diag/` 清理，不属于仓库或测试前置条件。
+脚本一览：
+
+| 脚本 | 实际作用 |
+| --- | --- |
+| `npm run build:client` | 运行 `node tools/build-client.mjs`，重新生成根目录 `client.js`；零第三方依赖。 |
+| `npm run check:client` | 运行 `node tools/build-client.mjs --check`，只读比较源码合成结果与现有产物。 |
+| `npm run pretest` | 自动运行 `npm run check:client`；产物过期时不继续测试。 |
+| `npm test` | 先由 `pretest` 校验产物，再运行 `node --test tests/*.test.mjs`。 |
+
+当前共 **55 个 Node 自动测试**（Host 14 个、客户端 41 个），全部使用 Node 内置 `node:test`/断言，不需要安装第三方测试包：
+
+| 测试文件 | 覆盖内容 |
+| --- | --- |
+| `tests/terms.test.mjs` | Host：文档归一化、读盘/原子写、GET/POST、权限与 409 冲突（14）。 |
+| `tests/client-modules.test.mjs` | 兼容模块 `utils`/`layout`、`store.stage` 与生成物同步（4）。 |
+| `tests/client-architecture.test.mjs` | 静态架构护栏：模块清单、依赖无环、纯领域、唯一业务 fetch、组件边界、行数上限（7）。 |
+| `tests/client-theme.test.mjs` | 主题语义变量静态守卫：只引用已核实宿主 alias，三态颜色走 warn/business/success 变量（4）。 |
+| `tests/client-domain.test.mjs` | 纯术语/树/状态机/笔记/收词领域规则（6）。 |
+| `tests/client-repository.test.mjs` | 传输请求、仓储归一化、409/HTTP/协议/网络错误分类（5）。 |
+| `tests/client-state.test.mjs` | reducer 与 store：并发读取、按 cwd 串行写、冲突/失败、显式保存、状态与收词（15）。 |
+
+**验证范围说明**：自动测试都在 Node 层完成，仓库不依赖 jsdom；本轮主代理另在仓外临时用 jsdom 冒烟了面板挂载、节点详情、显式保存 POST 与保存成功 Toast（模拟宿主与 fetch），但它不等于真实 DSH 桌面端交互或视觉验收。改动界面、选区、快捷键、宿主接入或兼容性后，仍需在真实桌面端按 [使用手册](docs/dsh-terms-使用手册.md) 手动验收，不能仅凭自动测试通过就宣称真机已验收。
 
 ## 客户端源码结构
 
-宿主只加载单个 `./client` 脚本，因此客户端采用「**源码多模块 + 零依赖构建器合成单文件**」：
+宿主只加载插件 `package.json` 的单个 `"./client"` 脚本，因此客户端采用「**源码多模块 + 零依赖构建器合成单文件**」：
 
-- **可维护源码**：`src/client/`，21 个 CommonJS 文件（`.cjs`），按职责拆分；每个文件都有明确的 `module.exports`。
-- **构建器**：`tools/build-client.mjs`，无第三方依赖；递归收集 `src/client/**/*.cjs`，做语法校验与静态 `require` 检查，再生成根目录 `client.js`（带 `window.__ModuleLoader__.load({ id: 'dsh-terms', factory })` 包装和简易模块运行时，仅把 `react` 交给宿主解析）。
-- **生成物**：根目录 `client.js`，**自动生成、请勿手改**，改动会在下次构建时被覆盖；打包/安装仍只依赖这一个文件，DSH 不需要认识 `src/`。
-- **Host 端**：`index.js` 只有约 330 行，负责 `terms.json` 的读取、规整、原子写与回环 HTTP 接口，暂不再拆。
-- **测试**：`tests/terms.test.mjs` 覆盖 Host API；`tests/client-modules.test.mjs` 覆盖 `utils`、`layout`、`store.stage` 与产物同步。临时诊断目录 `_diag/` 不随仓库发布，已清理。
+- **可维护源码**：`src/client/` 下共 **32 个 CommonJS 文件（`.cjs`）**，其中 2 个是中英文运行期词典；每个源码文件职责集中并各自 `module.exports`。
+- **构建器**：`tools/build-client.mjs`，无第三方依赖；递归收集 `src/client/**/*.cjs`，用 Node 的 `vm` 做语法校验、静态检查相对 `require` 与 `react` 外部依赖，再生成根目录 `client.js`（带 `window.__ModuleLoader__.load({ id: 'dsh-terms', factory })` 包装和轻量模块运行时）。
+- **生成物**：根目录 `client.js`，**自动生成、请勿手改**，手工改动会在下次构建时被覆盖；发布/安装仍只依赖这个单文件，DSH 不需要认识 `src/`。
+- **Host 端**：`index.js` 保持单文件，负责 `terms.json` 读取、规整、原子写与回环 HTTP 接口；模块化只发生在客户端源码。
+- **依赖方向**：`domain/` 是纯业务规则；`data/` 只负责传输与仓储；`state/` 只有纯 reducer 与执行器 store；`components/` 以展示组件为主，`TermsPanel` 是唯一大型编排容器；`session.cjs`/入口仍负责宿主接线。具体规则、状态流和扩展清单见 [客户端模块化架构](docs/客户端模块化架构.md)。
 
-```
+```text
 src/client/
-├─ index.cjs                 入口：注册右栏标签、三个 slot、locale
-├─ constants.cjs runtime.cjs 常量；React/hooks（唯一 require('react') 的文件）
-├─ api.cjs store.cjs         回环 API 调用；按 cwd 分桶的唯一可写状态（load/commit/stage/addCollected）
-├─ session.cjs selection.cjs 工作区/会话读取与跳转；划词来源校验
-├─ utils.cjs layout.cjs styles.cjs beacon.cjs
-├─ locales/                  zh.cjs / en.cjs（构建进 bundle 的运行期字典）
-└─ components/               Tip、PanelBoundary、ParentPicker、TermGraph、TermsPanel、
-                             CollectAction、DockButton、SelectionCollect
+├─ index.cjs                    入口：只注册右栏标签、动作槽位、输入框按钮、划词动作与词典
+├─ runtime.cjs                  React/hooks 适配，唯一直接 require('react') 的文件
+├─ runtime/terms.cjs            浏览器端 store 单例组合
+├─ session.cjs                  工作区/会话读取、标题与跳转（宿主接触点）
+├─ selection.cjs                划词来源容器与选区合法性辅助
+├─ constants.cjs styles.cjs layout.cjs utils.cjs beacon.cjs
+├─ locales/
+│  ├─ zh.cjs                   运行期中文词典
+│  └─ en.cjs                   运行期英文词典
+├─ domain/                      纯业务规则，不碰 React/DOM/网络/仓储
+│  ├─ terms.cjs                 名称规范化、创建术语/来源、手动解析
+│  ├─ tree.cjs                  路径、祖先链、子节点、删除重挂
+│  ├─ status.cjs                三态掌握状态机
+│  ├─ notes.cjs                 笔记保存/状态变更的纯计划
+│  └─ collection.cjs            暂存校验与收词规划/来源去重
+├─ data/                        传输与仓储
+│  ├─ httpTransport.cjs         唯一业务 fetch：请求头、JSON、取消信号
+│  └─ termsRepository.cjs       文档归一化、HTTP/网络/协议/409 分类
+├─ state/
+│  ├─ workspaceReducer.cjs      每工作区纯状态迁移
+│  └─ store.cjs                 按 cwd 分桶、读合并、写串行与依赖编排
+└─ components/
+   ├─ TermsPanel.cjs            容器：读写编排、DOM/选区/快捷键/宿主 UI
+   ├─ TermGraph.cjs             树图与焦点链
+   ├─ CollectSection.cjs        收词区（输入、挂载、暂存管理）
+   ├─ TermDetailSection.cjs     节点详情、笔记编辑与状态动作
+   ├─ ParentPicker.cjs          层级父节点选择器
+   ├─ CollectAction.cjs         助手回复「收词」桥
+   ├─ DockButton.cjs            输入框上方入口
+   ├─ SelectionCollect.cjs      划词动作桥
+   ├─ ToastFeedback.cjs         成功/通知浮层
+   ├─ Tip.cjs                   小型悬浮提示
+   └─ PanelBoundary.cjs         面板错误边界与诊断
 ```
-
-模块边界、依赖方向与多 agent 分工建议见 [docs/客户端模块化架构.md](docs/客户端模块化架构.md)。
 
 ## 边界
 
@@ -169,10 +214,3 @@ src/client/
 - **不调用模型自动抽词**：不会自动从回复生成候选词或 AI 理解草稿；术语只来自划词选中或手动输入，`note` 和 `status` 由你维护。
 - **不注入上下文**：不会把术语或理解注入模型提示词 / 对话上下文，不影响模型回答。
 - **不改写回复正文、不做 inline 高亮**：入口只来自宿主提供的插槽：回复操作栏 `✎`、输入框上方 `🌿`、右栏标签、开始页引导卡片，以及选区悬浮操作条里的「收进术语树」。未实现 Markdown / Anki 导出、全局搜索、复习或跨工作区视图。
-
-## 路线
-
-- [x] M0 骨架：可安装、右栏出现空面板
-- [x] M1 数据层：`terms.json` 原子读写 + rev 冲突处理 + 单测
-- [x] M2 收词：回复入口 → 挂到焦点节点 → 写理解
-- [ ] M3 打磨：自动抽候选词、术语注入、导出 markdown、全局搜索、跨工作区聚合

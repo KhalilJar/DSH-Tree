@@ -56,5 +56,6 @@ desktop.ini
 /docs/UI组件与悬浮提示-学习路径.md
 /scripts/restart-desktop.ps1
 
-# 9) 工程总览与个人开发路线图：只在本地维护，进度/方向/待办不随仓库发布
-/ROADMAP.md
+# 9) 工程路线图（渐进披露）：只在本地维护，进度/方向/待办不随仓库发布
+#    入口是 ROADMAP/README.md；子文档按需读取，整个目录都不进版本库
+/ROADMAP/

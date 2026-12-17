@@ -2,20 +2,45 @@
 
 /* ─────────── 外观 ─────────── */
 
+/**
+ * 只使用 DSH 宿主真实定义的主题语义变量，随宿主/明暗主题自动适配。
+ * 兜底值仅在脱离宿主渲染（例如单元测试）时生效，不再指向不存在的 alias。
+ */
 const color = {
-  text: 'var(--dsw-alias-text-primary, currentColor)',
-  muted: 'var(--dsw-alias-text-secondary, #8a8f98)',
-  border: 'var(--dsw-alias-border, rgba(127, 127, 127, 0.28))',
-  surface: 'var(--dsw-alias-bg-secondary, rgba(127, 127, 127, 0.08))',
-  accent: 'var(--dsw-alias-brand, #4f8cff)',
-  danger: 'var(--dsw-alias-danger, #e5484d)',
+  text: 'var(--dsw-alias-label-primary, currentColor)',
+  muted: 'var(--dsw-alias-label-secondary, currentColor)',
+  subtle: 'var(--dsw-alias-label-tertiary, currentColor)',
+  border: 'var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.28))',
+  borderStrong: 'var(--dsw-alias-border-l3, rgba(127, 127, 127, 0.4))',
+  surface: 'var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.08)))',
+  elevated: 'var(--dsw-alias-button-elevated-fill, var(--dsw-alias-bg-layer-3, rgba(127, 127, 127, 0.12)))',
+  accent: 'var(--dsw-alias-state-business-primary, currentColor)',
+  accentSoft: 'color-mix(in srgb, var(--dsw-alias-state-business-primary, currentColor) 12%, transparent)',
+  accentBorder: 'color-mix(in srgb, var(--dsw-alias-state-business-primary, currentColor) 48%, transparent)',
+  onAccent: 'var(--dsw-alias-label-on-color, #ffffff)',
+  danger: 'var(--dsw-alias-state-error-primary, currentColor)',
+  success: 'var(--dsw-alias-state-success-primary, currentColor)',
+  successSoft: 'color-mix(in srgb, var(--dsw-alias-state-success-primary, currentColor) 14%, transparent)',
+  successBorder: 'color-mix(in srgb, var(--dsw-alias-state-success-primary, currentColor) 70%, transparent)',
+  warn: 'var(--dsw-alias-state-warn-primary, currentColor)',
+  warnSoft: 'color-mix(in srgb, var(--dsw-alias-state-warn-primary, currentColor) 14%, transparent)',
+  hover: 'var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.10))',
 }
 
-/** 三种状态色：草稿=琥珀、学习中=蓝、已掌握=绿。 */
+/** 三种状态色：草稿=琥珀、学习中=蓝、已掌握=绿；全部走宿主状态语义变量。 */
 const STATUS_COLOR = {
-  draft: { node: '#d9a05b', edge: 'rgba(217, 160, 91, 0.42)' },
-  learning: { node: '#5b9dff', edge: 'rgba(91, 157, 255, 0.46)' },
-  known: { node: '#45c489', edge: 'rgba(69, 196, 137, 0.46)' },
+  draft: {
+    node: 'var(--dsw-alias-state-warn-primary, currentColor)',
+    edge: 'color-mix(in srgb, var(--dsw-alias-state-warn-primary, currentColor) 45%, transparent)',
+  },
+  learning: {
+    node: 'var(--dsw-alias-state-business-primary, currentColor)',
+    edge: 'color-mix(in srgb, var(--dsw-alias-state-business-primary, currentColor) 48%, transparent)',
+  },
+  known: {
+    node: 'var(--dsw-alias-state-success-primary, currentColor)',
+    edge: 'color-mix(in srgb, var(--dsw-alias-state-success-primary, currentColor) 48%, transparent)',
+  },
 }
 
 function statusColor(status) {
@@ -80,7 +105,7 @@ const s = {
     appearance: 'none',
     border: 'none',
     background: color.accent,
-    color: '#fff',
+    color: color.onAccent,
     borderRadius: '6px',
     padding: '4px 12px',
     fontSize: '12px',
@@ -142,10 +167,10 @@ const s = {
     overflowX: 'hidden',
     padding: '5px',
     borderRadius: '8px',
-    border: '1px solid rgba(0, 0, 0, 0.12)',
-    background: '#ffffff',
-    color: '#111827',
-    boxShadow: '0 12px 28px rgba(0,0,0,0.38), 0 2px 6px rgba(0,0,0,0.22)',
+    border: `1px solid ${color.borderStrong}`,
+    background: color.elevated,
+    color: color.text,
+    boxShadow: '0 12px 28px rgba(0,0,0,0.24), 0 2px 6px rgba(0,0,0,0.14)',
     boxSizing: 'border-box',
   },
   pickerOption: {
@@ -157,7 +182,7 @@ const s = {
     border: 'none',
     borderRadius: '5px',
     background: 'transparent',
-    color: '#111827',
+    color: color.text,
     padding: '4px 6px',
     fontSize: '12.5px',
     lineHeight: 1.5,
@@ -172,24 +197,24 @@ const s = {
     width: '16px',
     height: '16px',
     flex: '0 0 auto',
-    color: '#4b5563',
+    color: color.subtle,
     fontSize: '10px',
     cursor: 'pointer',
     userSelect: 'none',
   },
   pickerCaretLeaf: { display: 'inline-block', width: '16px', flex: '0 0 auto' },
   pickerTermText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: '1 1 auto' },
-  pickerCheck: { flex: '0 0 auto', color: '#2563eb', fontWeight: 700, marginLeft: '8px' },
+  pickerCheck: { flex: '0 0 auto', color: color.accent, fontWeight: 700, marginLeft: '8px' },
   sourceChip: {
     appearance: 'none',
     display: 'inline-flex',
     alignItems: 'center',
     gap: '3px',
     maxWidth: '100%',
-    border: '1px solid rgba(91, 157, 255, 0.45)',
+    border: `1px solid ${color.accentBorder}`,
     borderRadius: '999px',
-    background: 'rgba(91, 157, 255, 0.10)',
-    color: 'var(--dsw-alias-label-primary, inherit)',
+    background: color.accentSoft,
+    color: color.text,
     padding: '1px 9px',
     fontSize: '11.5px',
     lineHeight: 1.6,
@@ -198,8 +223,8 @@ const s = {
   },
   noteKnown: {
     appearance: 'none',
-    border: '1px solid rgba(69, 196, 137, 0.7)',
-    background: 'rgba(69, 196, 137, 0.14)',
+    border: `1px solid ${color.successBorder}`,
+    background: color.successSoft,
     color: 'inherit',
     borderRadius: '6px',
     padding: '4px 12px',
@@ -239,8 +264,7 @@ const s = {
     borderRadius: '10px',
     overflow: 'auto',
     position: 'relative',
-    background:
-      'radial-gradient(circle at 12% 0%, rgba(91,157,255,0.10), transparent 55%), radial-gradient(circle at 88% 100%, rgba(69,196,137,0.08), transparent 50%)',
+    background: `radial-gradient(circle at 12% 0%, ${color.accentSoft}, transparent 55%), radial-gradient(circle at 88% 100%, ${color.successSoft}, transparent 50%)`,
     cursor: 'grab',
   },
   graphToolbar: {

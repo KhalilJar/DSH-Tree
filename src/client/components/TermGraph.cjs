@@ -1,15 +1,16 @@
 'use strict'
 
 const { h, useState, useEffect, useMemo, useRef, useCallback } = require('../runtime.cjs')
-const { store } = require('../store.cjs')
-const { fmt, chainOf, truncate } = require('../utils.cjs')
+const { fmt, truncate } = require('../utils.cjs')
+const { chainOf } = require('../domain/tree.cjs')
 const { color, STATUS_COLOR, statusColor, s } = require('../styles.cjs')
 const { buildLayout, edgePath, CARD_W, CARD_H } = require('../layout.cjs')
 
 /* ─────────── 树图组件 ─────────── */
 
 function TermGraph(props) {
-  const { doc, cwd, t } = props
+  // WS1：纯展示组件。选中 / 切换焦点只通过回调交给容器，不直接访问 store 或网络。
+  const { doc, t, onSelect, onToggleFocus } = props
   const layout = useMemo(() => buildLayout(doc.terms), [doc.terms])
   const [zoom, setZoom] = useState(1)
   const scrollerRef = useRef(null)
@@ -176,7 +177,7 @@ function TermGraph(props) {
         },
         onClick: () => {
           const moved = consumeDrag()
-          if (!moved && doc.selectedId) store.select(cwd, null)
+          if (!moved && doc.selectedId && onSelect) onSelect(null)
         },
       },
       h(
@@ -201,7 +202,7 @@ function TermGraph(props) {
         layout.edges.map((edge) => {
           const onChain = chain.has(edge.to.id) && chain.has(edge.from.id)
           const base = edge.to.virtual
-            ? 'rgba(127,127,127,0.35)'
+            ? color.borderStrong
             : (STATUS_COLOR[edge.to.term && edge.to.term.status] || STATUS_COLOR.draft).edge
           return h('path', {
             key: edge.key,
@@ -235,12 +236,15 @@ function TermGraph(props) {
                 event.stopPropagation()
                 const moved = consumeDrag()
                 if (moved) return
-                if (isRoot) store.select(cwd, null)
-                else store.select(cwd, node.id)
+                if (isRoot) {
+                  if (onSelect) onSelect(null)
+                } else if (onSelect) {
+                  onSelect(node.id)
+                }
               },
               onDoubleClick: (event) => {
                 event.stopPropagation()
-                if (!isRoot) store.setFocus(cwd, doc.focusId === node.id ? null : node.id)
+                if (!isRoot && onToggleFocus) onToggleFocus(node.id)
               },
             },
             focused
@@ -263,8 +267,8 @@ function TermGraph(props) {
               width: CARD_W,
               height: CARD_H,
               rx: 10,
-              fill: isRoot ? 'rgba(91,157,255,0.12)' : 'rgba(127,127,127,0.09)',
-              stroke: isRoot ? 'rgba(91,157,255,0.65)' : tint,
+              fill: isRoot ? color.accentSoft : color.hover,
+              stroke: isRoot ? color.accent : tint,
               strokeWidth: selected || focused ? 1.8 : 1.3,
               strokeDasharray: isRoot ? '4 3' : undefined,
             }),

@@ -3,9 +3,10 @@
 const { h, useState, useEffect, useRef } = require('../runtime.cjs')
 const { NS } = require('../constants.cjs')
 const { BUILD, beacon } = require('../beacon.cjs')
-const { store } = require('../store.cjs')
-const { color, statusColor, TOAST_CSS, s } = require('../styles.cjs')
-const { fmt, parseTerms, nowIso, pathOf } = require('../utils.cjs')
+const { store } = require('../runtime/terms.cjs')
+const { color, TOAST_CSS, s } = require('../styles.cjs')
+const { fmt, nowIso } = require('../utils.cjs')
+const { removeTerm } = require('../domain/tree.cjs')
 const { pendingSelectionText } = require('../selection.cjs')
 const {
   useWorkspaceRoot,
@@ -16,13 +17,19 @@ const {
 } = require('../session.cjs')
 const { TermGraph } = require('./TermGraph.cjs')
 const { PanelBoundary } = require('./PanelBoundary.cjs')
-const { ParentPicker } = require('./ParentPicker.cjs')
+const { CollectSection } = require('./CollectSection.cjs')
+const { TermDetailSection } = require('./TermDetailSection.cjs')
+const { ToastFeedback } = require('./ToastFeedback.cjs')
 
-/* ─────────── 右侧「术语树」面板 ─────────── */
+/* ─────────── 右侧「术语树」面板 · 容器（WS1） ───────────
+ * 只负责：订阅 store / 会话、维护纯界面草稿状态、调用 store 编排、发 toast 与 beacon。
+ * 树图画布、收词表单、节点详情/笔记编辑器、提示条各自是独立展示组件，不直接访问 store 或网络。
+ */
 
 function TermsPanelSafe(props) {
   return h(PanelBoundary, null, h(TermsPanel, props))
 }
+
 function TermsPanel(props) {
   const { sessionId, scope } = props
   const t = scope.locale.bind(NS)
@@ -53,9 +60,12 @@ function TermsPanel(props) {
     if (cwd) store.load(cwd)
   }, [cwd])
 
-  useEffect(() => () => {
-    if (toastTimer.current) clearTimeout(toastTimer.current)
-  }, [])
+  useEffect(
+    () => () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current)
+    },
+    [],
+  )
 
   /** 醒目的保存提示：固定在面板可视区顶部居中，停留后再淡出；保存理解的提示停留 4.5 秒，避免一眼错过。 */
   const showToast = (text, holdMs) => {
@@ -135,7 +145,12 @@ function TermsPanel(props) {
         if (!pending.container || !pending.container.isConnected) return
         const latest = pendingSelectionText(pending, window.getSelection())
         if (!latest || latest !== scheduledText) return
-        const result = store.stage(cwd, latest, { sessionId: pending.sessionId || '', messageId: pending.messageId || '', turn: pending.turn || '', quote: latest }, t)
+        const result = store.stage(
+          cwd,
+          latest,
+          { sessionId: pending.sessionId || '', messageId: pending.messageId || '', turn: pending.turn || '', quote: latest },
+          t,
+        )
         beacon('selection.staged', { chars: latest.length, result })
       }, 550)
     }
@@ -186,8 +201,7 @@ function TermsPanel(props) {
   if (!doc) return h('div', { style: s.panel })
 
   const addTerms = async () => {
-    const manual = parseTerms(collectText)
-    if (manual.length === 0 && doc.staged.length === 0) return
+    if (doc.staged.length === 0 && String(collectText || '').trim() === '') return
     if (parentId === null) {
       store.notify(cwd, t('collect.pickParent'))
       return
@@ -200,7 +214,7 @@ function TermsPanel(props) {
   }
 
   /**
-   * 保存我的理解。
+   * 保存我的理解（显式保存，Master 决定 A：本轮不自动保存）。
    * mode='save'：普通保存；若术语还是「草稿」且这次写了非空内容，保存成功后自动转为「学习中」。
    * mode='known'：保存的同时把状态标记为「已掌握」。
    */
@@ -208,70 +222,31 @@ function TermsPanel(props) {
     if (!selected) return
     if (doc.busy) return
     const value = noteDraft
-    const targetId = selected.id
     const markKnown = mode === 'known'
-    let promoted = false
-    let savedStatus = ''
-    const ok = await store.commit(
-      cwd,
-      (draft) => {
-        const hit = draft.find((term) => term.id === targetId)
-        if (!hit) return draft
-        hit.note = value
-        hit.updatedAt = nowIso()
-        if (markKnown) {
-          hit.status = 'known'
-        } else if (hit.status === 'draft' && value.trim() !== '') {
-          hit.status = 'learning'
-          promoted = true
-        }
-        savedStatus = hit.status
-        return draft
-      },
-      t,
-    )
-    if (ok) {
-      beacon('note.saved', { chars: value.length, mode: markKnown ? 'known' : 'save', status: savedStatus })
+    const result = await store.saveNote(cwd, selected.id, value, { mode: markKnown ? 'known' : 'save', t })
+    if (result.ok) {
+      beacon('note.saved', { chars: value.length, mode: markKnown ? 'known' : 'save', status: result.status })
       if (markKnown) showToast(t('toast.knownSaved'), 4500)
-      else if (promoted) showToast(t('toast.noteSavedLearning'), 4500)
+      else if (result.promoted) showToast(t('toast.noteSavedLearning'), 4500)
       else showToast(t('toast.noteSaved'), 4500)
     }
   }
 
   const setStatus = async (status) => {
     if (!selected) return
-    const ok = await store.commit(
-      cwd,
-      (draft) => {
-        const hit = draft.find((term) => term.id === selected.id)
-        if (hit) {
-          hit.status = status
-          hit.updatedAt = nowIso()
-        }
-        return draft
-      },
-      t,
-    )
-    if (ok) showToast(fmt(t('toast.statusSaved'), { status: t(`status.${status}`) }))
+    const result = await store.setStatus(cwd, selected.id, status, t)
+    if (result.ok) showToast(fmt(t('toast.statusSaved'), { status: t(`status.${status}`) }))
   }
 
   const deleteSelected = async () => {
     if (!selected) return
     if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(t('node.deleteConfirm'))) return
     const targetId = selected.id
-    const fallbackParent = selected.parentId || null
-    await store.commit(
-      cwd,
-      (draft) => {
-        for (const term of draft) {
-          if (term.parentId === targetId) term.parentId = fallbackParent
-        }
-        return draft.filter((term) => term.id !== targetId)
-      },
-      t,
-    )
-    if (doc.focusId === targetId) store.setFocus(cwd, null)
-    if (doc.selectedId === targetId) store.select(cwd, null)
+    const ok = await store.commit(cwd, (draft) => removeTerm(draft, targetId).terms, t)
+    if (!ok) return
+    const latest = store.get(cwd)
+    if (latest.focusId === targetId) store.setFocus(cwd, null)
+    if (latest.selectedId === targetId) store.select(cwd, null)
   }
 
   /** 点击「来源会话」胶囊：跳到那条会话，回看当时完整的解释。 */
@@ -283,14 +258,11 @@ function TermsPanel(props) {
     }
     const result = jumpToSession(scope, sid)
     beacon('source.jump', { sessionId: sid, ok: result.ok, error: result.error || '' })
-    if (result.ok) {
-      showToast(fmt(t('toast.jumped'), { title: sessionLabel(sessionsById, sid) }))
-    } else {
-      showToast(fmt(t('toast.jumpFailed'), { detail: result.error || '' }))
-    }
+    if (result.ok) showToast(fmt(t('toast.jumped'), { title: sessionLabel(sessionsById, sid) }))
+    else showToast(fmt(t('toast.jumpFailed'), { detail: result.error || '' }))
   }
 
-  /** 面板内快捷键：Ctrl/⌘+S 保存；Ctrl/⌘+Alt+S 保存并标记已掌握。焦点在「我的理解」里时直接生效，不必去点按钮。 */
+  /** 面板内快捷键：Ctrl/⌘+S 保存；Ctrl/⌘+Alt+S 保存并标记已掌握。 */
   const handlePanelKeyDown = (event) => {
     if (!event || event.isComposing) return
     const key = String(event.key || '').toLowerCase()
@@ -304,48 +276,6 @@ function TermsPanel(props) {
     else persistNote('save')
   }
 
-  const sourceList = selected && Array.isArray(selected.sources) ? selected.sources.filter((src) => src && typeof src === 'object') : []
-  const sourceGroups = []
-  const quotes = []
-  for (const src of sourceList) {
-    const sid = typeof src.sessionId === 'string' ? src.sessionId : ''
-    if (sid && !sourceGroups.some((group) => group.id === sid)) {
-      sourceGroups.push({ id: sid, label: sessionLabel(sessionsById, sid) })
-    }
-    const text = typeof src.quote === 'string' ? src.quote.trim() : ''
-    if (text && quotes.indexOf(text) === -1) quotes.push(text)
-  }
-  if (quotes.length > 4) quotes.length = 4
-
-  const toastStyle = toast
-    ? {
-        position: 'fixed',
-        zIndex: 9999,
-        pointerEvents: 'none',
-        left: toast.rect ? `${toast.rect.left + toast.rect.width / 2}px` : '50%',
-        top: toast.rect ? `${toast.rect.top + 12}px` : '16px',
-        maxWidth: toast.rect ? `${Math.max(180, toast.rect.width - 24)}px` : 'calc(100vw - 32px)',
-        boxSizing: 'border-box',
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '8px',
-        padding: '9px 16px 9px 12px',
-        borderRadius: '10px',
-        background: 'linear-gradient(180deg, #17a26b, #0e7c52)',
-        border: '1px solid rgba(255,255,255,0.22)',
-        boxShadow: '0 10px 28px rgba(0,0,0,0.45), 0 0 0 1px rgba(0,0,0,0.25)',
-        color: '#ffffff',
-        fontSize: '13px',
-        fontWeight: 600,
-        lineHeight: 1.4,
-        letterSpacing: '0.01em',
-        opacity: toast.leaving ? 0 : 1,
-        transform: toast.leaving ? 'translate(-50%, -8px) scale(0.98)' : 'translate(-50%, 0) scale(1)',
-        transition: 'opacity 260ms ease, transform 260ms ease',
-        animation: toast.leaving ? 'none' : 'dshTermsToastIn 200ms ease-out',
-      }
-    : null
-
   return h(
     'div',
     { style: s.panel, 'data-dsh-terms-panel': 'true', ref: panelRef, onKeyDown: handlePanelKeyDown },
@@ -354,11 +284,7 @@ function TermsPanel(props) {
       'div',
       { style: s.header },
       h('h3', { style: s.title }, t('tab.title') + ' · ' + BUILD),
-      h(
-        'span',
-        { style: Object.assign({}, s.muted, { marginLeft: 'auto' }) },
-        fmt(t('tree.count'), { n: doc.terms.length }),
-      ),
+      h('span', { style: Object.assign({}, s.muted, { marginLeft: 'auto' }) }, fmt(t('tree.count'), { n: doc.terms.length })),
       h(
         'button',
         {
@@ -401,401 +327,66 @@ function TermsPanel(props) {
           h(
             'div',
             { style: s.row },
-            h(
-              'button',
-              { type: 'button', style: s.iconButton, onClick: () => store.clearPending(cwd) },
-              t('collect.clearPending'),
-            ),
+            h('button', { type: 'button', style: s.iconButton, onClick: () => store.clearPending(cwd) }, t('collect.clearPending')),
           ),
         )
       : null,
-    noteFocus ? null : h(TermGraph, { doc, cwd, t }),
     noteFocus
       ? null
-      : collectOpen
-      ? h(
-          'div',
-          { style: s.card },
-          h(
-            'div',
-            { style: s.row },
-            h('span', { style: { fontWeight: 600 } }, t('collect.title')),
-            h('span', { style: s.muted }, t('collect.parent')),
-            h(ParentPicker, {
-              terms: doc.terms,
-              value: parentId,
-              onChange: (next) => {
-                setParentTouched(true)
-                setParentId(next)
-              },
-              t,
-            }),
-            h(
-              'button',
-              {
-                type: 'button',
-                style: Object.assign({}, s.iconButton, { marginLeft: 'auto' }),
-                'aria-label': t('collect.title') + ' · ' + t('card.collapse'),
-                'aria-expanded': true,
-                onClick: () => setCollectOpen(false),
-              },
-              t('card.collapse') + ' ▾',
-            ),
-          ),
-          doc.pending ? h('div', { style: s.muted }, t('collect.stagedHint')) : null,
-          doc.staged.length > 0
-            ? h(
-                'div',
-                { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } },
-                doc.staged.map((item) =>
-                  h(
-                    'span',
-                    {
-                      key: item.id,
-                      style: {
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '2px',
-                        padding: '2px 4px 2px 10px',
-                        borderRadius: '999px',
-                        fontSize: '12px',
-                        lineHeight: 1.6,
-                        background: 'var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,0.14))',
-                        color: 'var(--dsw-alias-label-primary, inherit)',
-                      },
-                    },
-                    h('span', null, item.term),
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        'aria-label': t('collect.unstage'),
-                        style: {
-                          appearance: 'none',
-                          border: 'none',
-                          background: 'transparent',
-                          color: 'inherit',
-                          cursor: 'pointer',
-                          padding: '0 4px',
-                          fontSize: '13px',
-                          lineHeight: 1,
-                          opacity: 0.7,
-                          fontFamily: 'inherit',
-                        },
-                        onClick: () => store.unstage(cwd, item.id),
-                      },
-                      '×',
-                    ),
-                  ),
-                ),
-              )
-            : null,
-          h('textarea', {
-            ref: collectAreaRef,
-            style: Object.assign({}, s.textarea, { minHeight: '64px', maxHeight: '220px', overflowY: 'auto' }),
-            value: collectText,
-            placeholder: t('collect.placeholder'),
-            onChange: (event) => setCollectText(event.target.value),
-            onKeyDown: (event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                event.preventDefault()
-                addTerms()
-              }
-            },
-          }),
-          h(
-            'div',
-            { style: s.row },
-            h(
-              'button',
-              {
-                type: 'button',
-                style: s.primary,
-                disabled: doc.busy || parentId === null || (parseTerms(collectText).length === 0 && doc.staged.length === 0),
-                onClick: addTerms,
-              },
-              doc.busy ? t('collect.adding') : t('collect.add'),
-            ),
-            h('span', { style: s.muted }, 'Ctrl/⌘ + Enter'),
-          ),
-        )
-      : h(
-          'button',
-          {
-            type: 'button',
-            style: Object.assign({}, s.button, { alignSelf: 'flex-start' }),
-            'aria-label': t('collect.expand'),
-            'aria-expanded': false,
-            onClick: () => setCollectOpen(true),
+      : h(TermGraph, {
+          doc,
+          t,
+          onSelect: (id) => store.select(cwd, id),
+          onToggleFocus: (id) => store.setFocus(cwd, doc.focusId === id ? null : id),
+        }),
+    noteFocus
+      ? null
+      : h(CollectSection, {
+          t,
+          doc,
+          open: collectOpen,
+          text: collectText,
+          parentId,
+          textareaRef: collectAreaRef,
+          onTextChange: setCollectText,
+          onPickParent: (next) => {
+            setParentTouched(true)
+            setParentId(next)
           },
-          t('collect.open') + (doc.staged.length > 0 ? ` · ${doc.staged.length}` : ''),
-        ),
-    selected && detailOpen
-      ? h(
-          'div',
-          {
-            style: noteFocus
-              ? Object.assign({}, s.card, { flex: '1 1 auto', minHeight: 0, overflowY: 'auto' })
-              : s.card,
-            'data-dsh-terms-detail': 'true',
-          },
-          h(
-            'div',
-            { style: s.row },
-            h('span', { style: { fontWeight: 600, fontSize: '13px', wordBreak: 'break-word' } }, selected.term),
-            h(
-              'span',
-              { style: Object.assign({}, s.muted, { flex: '1 1 60px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }) },
-              pathOf(doc.terms, selected.id).join(' › '),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                style: s.iconButton,
-                'aria-label': t('note.title') + ' · ' + t('card.collapse'),
-                'aria-expanded': true,
-                onClick: () => {
-                  setDetailOpen(false)
-                  setNoteFocus(false)
-                },
-              },
-              t('card.collapse') + ' ▾',
-            ),
-          ),
-          h(
-            'div',
-            { style: s.row },
-            ['draft', 'learning', 'known'].map((status) =>
-              h(
-                'button',
-                {
-                  key: status,
-                  type: 'button',
-                  style: Object.assign(
-                    {},
-                    s.iconButton,
-                    selected.status === status
-                      ? { borderColor: statusColor(status), color: color.text, fontWeight: 600 }
-                      : {},
-                  ),
-                  disabled: doc.busy,
-                  onClick: () => setStatus(status),
-                },
-                t(`status.${status}`),
-              ),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                style: Object.assign({}, s.iconButton, {
-                  marginLeft: 'auto',
-                  borderColor: doc.focusId === selected.id ? color.accent : color.border,
-                  color: doc.focusId === selected.id ? color.accent : color.muted,
-                }),
-                onClick: () => store.setFocus(cwd, doc.focusId === selected.id ? null : selected.id),
-              },
-              doc.focusId === selected.id ? '◉ ' + t('focus.label') : '◎ ' + t('focus.set'),
-            ),
-          ),
-          sourceList.length > 0
-            ? h(
-                'div',
-                {
-                  style: { display: 'flex', flexDirection: 'column', gap: '5px', borderLeft: `2px solid ${color.border}`, paddingLeft: '8px' },
-                  'data-dsh-terms-sources': 'true',
-                },
-                h(
-                  'div',
-                  { style: Object.assign({}, s.row, { gap: '5px' }) },
-                  h('span', { style: s.muted }, t('node.sourceSessions') + '：'),
-                  sourceGroups.length > 0
-                    ? sourceGroups.map((group) =>
-                        h(
-                          'button',
-                          {
-                            key: group.id,
-                            type: 'button',
-                            style: s.sourceChip,
-                            title: t('node.jumpTitle') + '\n' + group.id,
-                            'data-source-session': group.id,
-                            onClick: () => jumpSource({ sessionId: group.id }),
-                          },
-                          h('span', { 'aria-hidden': 'true' }, '↗'),
-                          h(
-                            'span',
-                            { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '220px' } },
-                            group.label,
-                          ),
-                        ),
-                      )
-                    : h('span', { style: s.muted }, t('node.sourceUnknown')),
-                ),
-                quotes.map((quote, index) =>
-                  h(
-                    'div',
-                    {
-                      key: 'quote-' + index,
-                      style: {
-                        color: color.muted,
-                        fontSize: '11.5px',
-                        lineHeight: 1.5,
-                        maxHeight: '54px',
-                        overflow: 'auto',
-                        whiteSpace: 'pre-wrap',
-                      },
-                    },
-                    `${t('node.sourceQuote')}：${quote}`,
-                  ),
-                ),
-              )
-            : null,
-          h(
-            'div',
-            { style: Object.assign({}, s.row, { justifyContent: 'space-between' }) },
-            h('span', { style: Object.assign({}, s.muted) }, t('note.title') + (noteFocus ? ' · ' + selected.term : '')),
-            noteFocus
-              ? h(
-                  'button',
-                  { type: 'button', style: s.iconButton, 'aria-expanded': true, onClick: () => setNoteFocus(false) },
-                  t('note.focusOff'),
-                )
-              : h(
-                  'button',
-                  { type: 'button', style: s.iconButton, 'aria-expanded': false, onClick: () => setNoteFocus(true) },
-                  t('note.focusOn'),
-                ),
-          ),
-          h('textarea', {
-            ref: noteAreaRef,
-            'aria-label': t('note.title') + ' · ' + selected.term,
-            style: noteFocus
-              ? Object.assign({}, s.textarea, {
-                  flex: '1 1 auto',
-                  minHeight: '120px',
-                  height: 'auto',
-                  maxHeight: 'none',
-                  resize: 'none',
-                  overflowY: 'auto',
-                })
-              : Object.assign({}, s.textarea, { minHeight: '150px', resize: 'vertical', overflowY: 'auto' }),
-            value: noteDraft,
-            placeholder: t('note.placeholder'),
-            onChange: (event) => setNoteDraft(event.target.value),
-          }),
-          h(
-            'div',
-            { style: s.row },
-            h(
-              'button',
-              {
-                type: 'button',
-                style: s.primary,
-                disabled: doc.busy,
-                title: t('note.saveTip'),
-                onClick: () => persistNote('save'),
-              },
-              doc.busy ? t('note.saving') : t('note.save'),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                style: s.noteKnown,
-                disabled: doc.busy,
-                title: t('note.knownTip'),
-                'data-dsh-terms-known': 'true',
-                onClick: () => persistNote('known'),
-              },
-              selected.status === 'known' ? t('note.knownDone') : t('note.known'),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                style: s.iconButton,
-                onClick: () => {
-                  setCollectOpen(true)
-                  setParentTouched(true)
-                  setParentId(selected.id)
-                  store.notify(cwd, '')
-                },
-              },
-              t('node.addChild'),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                style: Object.assign({}, s.iconButton, { marginLeft: 'auto', color: color.danger }),
-                disabled: doc.busy,
-                onClick: deleteSelected,
-              },
-              t('node.delete'),
-            ),
-          ),
-          h(
-            'div',
-            { style: Object.assign({}, s.muted, { fontSize: '11px', lineHeight: 1.4 }) },
-            t('note.shortcutHint'),
-          ),
-        )
-      : selected
-      ? h(
-          'div',
-          {
-            style: Object.assign({}, s.card, { flexDirection: 'row', alignItems: 'center', gap: '8px', padding: '7px 9px' }),
-            'data-dsh-terms-detail': 'collapsed',
-          },
-          h('span', {
-            style: { width: '8px', height: '8px', borderRadius: '50%', background: statusColor(selected.status), flex: '0 0 auto' },
-          }),
-          h(
-            'span',
-            { style: { fontWeight: 600, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } },
-            selected.term,
-          ),
-          h('span', { style: Object.assign({}, s.muted, { flex: '0 0 auto' }) }, t(`status.${selected.status}`)),
-          h(
-            'button',
-            {
-              type: 'button',
-              style: Object.assign({}, s.iconButton, { marginLeft: 'auto' }),
-              'aria-label': t('note.title') + ' · ' + t('card.expand'),
-              'aria-expanded': false,
-              onClick: () => setDetailOpen(true),
-            },
-            t('card.expand') + ' ▸',
-          ),
-        )
-      : h('div', { style: Object.assign({}, s.muted, { flex: '0 0 auto' }) }, t('node.noSelection')),
-    toast
-      ? h(
-          'div',
-          { role: 'status', 'aria-live': 'polite', 'data-dsh-terms-toast': toast.id, style: toastStyle },
-          h(
-            'span',
-            {
-              'aria-hidden': 'true',
-              style: {
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: '18px',
-                height: '18px',
-                borderRadius: '50%',
-                background: 'rgba(255,255,255,0.24)',
-                fontSize: '12px',
-                lineHeight: 1,
-                flex: '0 0 auto',
-              },
-            },
-            '✓',
-          ),
-          h('span', { style: { minWidth: 0 } }, toast.text),
-        )
-      : null,
+          onAdd: addTerms,
+          onUnstage: (id) => store.unstage(cwd, id),
+          onOpen: () => setCollectOpen(true),
+          onClose: () => setCollectOpen(false),
+        }),
+    h(TermDetailSection, {
+      t,
+      doc,
+      selected,
+      detailOpen,
+      noteFocus,
+      noteDraft,
+      sessionsById,
+      noteAreaRef,
+      onNoteChange: setNoteDraft,
+      onToggleNoteFocus: (next) => setNoteFocus(next),
+      onSaveNote: persistNote,
+      onSetStatus: setStatus,
+      onToggleFocus: () => store.setFocus(cwd, doc.focusId === selected.id ? null : selected.id),
+      onJumpSource: jumpSource,
+      onStartAddChild: () => {
+        setCollectOpen(true)
+        setParentTouched(true)
+        setParentId(selected.id)
+        store.notify(cwd, '')
+      },
+      onDelete: deleteSelected,
+      onCollapse: () => {
+        setDetailOpen(false)
+        setNoteFocus(false)
+      },
+      onExpand: () => setDetailOpen(true),
+    }),
+    h(ToastFeedback, { toast }),
   )
 }
 

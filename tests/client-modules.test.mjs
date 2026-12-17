@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url)
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const utils = require('../src/client/utils.cjs')
 const layout = require('../src/client/layout.cjs')
-const { store } = require('../src/client/store.cjs')
+const { store } = require('../src/client/runtime/terms.cjs')
 
 test('utils：fmt / parseTerms / pathOf / chainOf', () => {
   assert.equal(utils.fmt('共 {n} 个 {what}', { n: 3, what: '术语' }), '共 3 个 术语')
@@ -129,7 +129,20 @@ test('client.js 是与 src/client 同步的构建产物（含拆分模块）', (
   const bundle = fs.readFileSync(path.join(root, 'client.js'), 'utf8')
   assert.match(bundle, /自动生成产物，请勿直接修改本文件/)
   assert.match(bundle, /window\.__ModuleLoader__\.load\(\{\s*id: 'dsh-terms'/)
-  for (const id of ['index.cjs', 'store.cjs', 'session.cjs', 'layout.cjs', 'components/TermsPanel.cjs']) {
+  for (const id of [
+    'index.cjs',
+    'runtime/terms.cjs',
+    'state/store.cjs',
+    'data/termsRepository.cjs',
+    'domain/tree.cjs',
+    'session.cjs',
+    'layout.cjs',
+    'components/TermsPanel.cjs',
+    'components/TermGraph.cjs',
+    'components/CollectSection.cjs',
+    'components/TermDetailSection.cjs',
+    'components/ToastFeedback.cjs',
+  ]) {
     assert.ok(bundle.includes(`${JSON.stringify(id)}: function (module, exports, require)`), `missing module ${id}`)
   }
   // 源码源码目录不应残留旧式 factory 包装；每个模块只允许 require('react') 作为外部依赖
