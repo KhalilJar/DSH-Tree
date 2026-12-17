@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
 
     /* ─────────── 诊断信标（排查客户端加载/渲染问题用，可随时删） ─────────── */
     const BEACON = '/api/dsh-terms/beacon'
-    const BUILD = 'v7-panels'
+    const BUILD = 'v8-notes'
     if (typeof window !== 'undefined') beacon('module.load')
     function beacon(label, data) {
       try {
@@ -99,6 +99,10 @@ window.__ModuleLoader__.load({
       'collect.added': '已添加 {n} 个术语',
       'note.title': '我的理解',
       'node.source': '来源原文',
+      'node.sourceSessions': '来源会话',
+      'node.sourceUnknown': '未记录',
+      'node.sourceQuote': '来源原文',
+      'node.jumpTitle': '点击跳转到这条来源会话',
       'selection.collect': '收进术语树',
       'selection.tip': '把选中的文字收成一个术语，并记下来源原文',
       'selection.added': '已收录：{term}',
@@ -110,7 +114,20 @@ window.__ModuleLoader__.load({
       'note.focusOn': '⤢ 放大写',
       'note.focusOff': '▾ 返回树图',
       'toast.noteSaved': '保存成功 · 我的理解已更新',
+      'toast.noteSavedLearning': '保存成功 · 状态自动转为「学习中」',
+      'toast.knownSaved': '保存成功 · 已标记为「已掌握」',
       'toast.statusSaved': '保存成功 · 状态改为「{status}」',
+      'toast.jumped': '已跳转到来源会话：{title}',
+      'toast.jumpFailed': '跳转失败：{detail}',
+      'toast.noSession': '这条来源没有记录会话，无法跳转。',
+      'note.known': '已掌握',
+      'note.knownDone': '✓ 已掌握',
+      'note.saveTip': '保存我的理解（Ctrl/⌘ + S）',
+      'note.knownTip': '保存并标记为「已掌握」（Ctrl/⌘ + Alt + S）',
+      'note.shortcutHint': '快捷键：Ctrl/⌘ + S 保存 · Ctrl/⌘ + Alt + S 保存并标记已掌握',
+      'picker.listLabel': '选择要挂到的父节点',
+      'picker.collapse': '折叠子节点',
+      'picker.expand': '展开子节点',
       'card.collapse': '收起',
       'card.expand': '展开',
       'collect.expand': '展开收词栏',
@@ -170,6 +187,10 @@ window.__ModuleLoader__.load({
       'collect.added': '{n} terms added',
       'note.title': 'My understanding',
       'node.source': 'Source quote',
+      'node.sourceSessions': 'Source session',
+      'node.sourceUnknown': 'not recorded',
+      'node.sourceQuote': 'Source quote',
+      'node.jumpTitle': 'Click to jump to the source session',
       'selection.collect': 'Collect',
       'selection.tip': 'Turn the selected text into a term and keep the quote as its source',
       'selection.added': 'Collected: {term}',
@@ -181,7 +202,20 @@ window.__ModuleLoader__.load({
       'note.focusOn': '⤢ Expand editor',
       'note.focusOff': '▾ Back to tree',
       'toast.noteSaved': 'Saved · your understanding is updated',
+      'toast.noteSavedLearning': 'Saved · status moved to “Learning” automatically',
+      'toast.knownSaved': 'Saved · marked as “Known”',
       'toast.statusSaved': 'Saved · status set to “{status}”',
+      'toast.jumped': 'Jumped to source session: {title}',
+      'toast.jumpFailed': 'Jump failed: {detail}',
+      'toast.noSession': 'This source has no recorded session to jump to.',
+      'note.known': 'Known',
+      'note.knownDone': '✓ Known',
+      'note.saveTip': 'Save my understanding (Ctrl/⌘ + S)',
+      'note.knownTip': 'Save and mark as “Known” (Ctrl/⌘ + Alt + S)',
+      'note.shortcutHint': 'Shortcuts: Ctrl/⌘ + S save · Ctrl/⌘ + Alt + S save and mark as known',
+      'picker.listLabel': 'Choose the parent node to attach to',
+      'picker.collapse': 'Collapse children',
+      'picker.expand': 'Expand children',
       'card.collapse': 'Collapse',
       'card.expand': 'Expand',
       'collect.expand': 'Expand collect box',
@@ -672,6 +706,53 @@ window.__ModuleLoader__.load({
       return cwd ? store.ensure(cwd) : null
     }
 
+    /** 订阅会话目录，拿到每个会话面向用户的标题（用于展示「来源会话」）。 */
+    function useSessionsById(scope) {
+      const sessionsStore = useMemo(() => {
+        try {
+          return pickStore(scope.get('sessions'))
+        } catch {
+          return null
+        }
+      }, [scope])
+      const subscribe = useMemo(
+        () => (sessionsStore ? (listener) => sessionsStore.subscribe(listener) : () => () => {}),
+        [sessionsStore],
+      )
+      const getSnapshot = useMemo(
+        () => (sessionsStore ? () => sessionsStore.getSnapshot() : () => EMPTY_SNAPSHOT),
+        [sessionsStore],
+      )
+      const state = useSyncExternalStore(subscribe, getSnapshot)
+      return state && state.byId ? state.byId : EMPTY_SNAPSHOT.byId
+    }
+
+    function sessionLabel(sessionsById, id) {
+      const sid = String(id || '')
+      if (!sid) return ''
+      const row = sessionsById ? sessionsById[sid] : null
+      const title = row ? row.displayTitle || row.title : ''
+      if (typeof title === 'string' && title.trim() !== '') return title.trim()
+      return sid.length > 16 ? sid.slice(0, 15) + '…' : sid
+    }
+
+    /**
+     * 跳转到某个会话：调用界面工作区的 openSession。
+     * 只依赖公开的界面服务，拿不到或跳转失败时返回错误供界面提示，不影响术语树本身。
+     */
+    function jumpToSession(scope, sessionId) {
+      const id = String(sessionId || '')
+      if (!id) return { ok: false, error: 'NO_SESSION' }
+      try {
+        const ui = scope && typeof scope.get === 'function' ? scope.get('uiWorkspace') : null
+        if (!ui || typeof ui.openSession !== 'function') return { ok: false, error: 'uiWorkspace unavailable' }
+        ui.openSession(id)
+        return { ok: true }
+      } catch (error) {
+        return { ok: false, error: errText(error) }
+      }
+    }
+
     /* ─────────── 外观 ─────────── */
 
     const color = {
@@ -781,6 +862,105 @@ window.__ModuleLoader__.load({
         padding: '3px 6px',
         fontSize: '12px',
         maxWidth: '100%',
+      },
+      pickerWrap: { position: 'relative', display: 'inline-flex', minWidth: 0, maxWidth: '100%' },
+      pickerTrigger: {
+        appearance: 'none',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '6px',
+        maxWidth: '260px',
+        border: `1px solid ${color.border}`,
+        borderRadius: '6px',
+        background: 'transparent',
+        color: 'inherit',
+        padding: '3px 8px',
+        fontSize: '12px',
+        lineHeight: 1.5,
+        cursor: 'pointer',
+        fontFamily: 'inherit',
+        textAlign: 'left',
+      },
+      pickerTriggerEmpty: { color: color.muted },
+      pickerText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 },
+      pickerPopup: {
+        position: 'absolute',
+        top: 'calc(100% + 4px)',
+        left: 0,
+        zIndex: 60,
+        minWidth: '240px',
+        maxWidth: '320px',
+        maxHeight: '300px',
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        padding: '5px',
+        borderRadius: '8px',
+        border: '1px solid rgba(0, 0, 0, 0.12)',
+        background: '#ffffff',
+        color: '#111827',
+        boxShadow: '0 12px 28px rgba(0,0,0,0.38), 0 2px 6px rgba(0,0,0,0.22)',
+        boxSizing: 'border-box',
+      },
+      pickerOption: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '2px',
+        width: '100%',
+        boxSizing: 'border-box',
+        border: 'none',
+        borderRadius: '5px',
+        background: 'transparent',
+        color: '#111827',
+        padding: '4px 6px',
+        fontSize: '12.5px',
+        lineHeight: 1.5,
+        textAlign: 'left',
+        cursor: 'pointer',
+        fontFamily: 'inherit',
+      },
+      pickerCaret: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '16px',
+        height: '16px',
+        flex: '0 0 auto',
+        color: '#4b5563',
+        fontSize: '10px',
+        cursor: 'pointer',
+        userSelect: 'none',
+      },
+      pickerCaretLeaf: { display: 'inline-block', width: '16px', flex: '0 0 auto' },
+      pickerTermText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: '1 1 auto' },
+      pickerCheck: { flex: '0 0 auto', color: '#2563eb', fontWeight: 700, marginLeft: '8px' },
+      sourceChip: {
+        appearance: 'none',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '3px',
+        maxWidth: '100%',
+        border: '1px solid rgba(91, 157, 255, 0.45)',
+        borderRadius: '999px',
+        background: 'rgba(91, 157, 255, 0.10)',
+        color: 'var(--dsw-alias-label-primary, inherit)',
+        padding: '1px 9px',
+        fontSize: '11.5px',
+        lineHeight: 1.6,
+        cursor: 'pointer',
+        fontFamily: 'inherit',
+      },
+      noteKnown: {
+        appearance: 'none',
+        border: '1px solid rgba(69, 196, 137, 0.7)',
+        background: 'rgba(69, 196, 137, 0.14)',
+        color: 'inherit',
+        borderRadius: '6px',
+        padding: '4px 12px',
+        fontSize: '12px',
+        fontWeight: 600,
+        cursor: 'pointer',
+        lineHeight: 1.5,
+        fontFamily: 'inherit',
       },
       banner: {
         border: `1px solid ${color.accent}`,
@@ -1281,6 +1461,192 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * 层级式「挂到」选择器：弹出层白底黑字，按父子关系缩进成树，带子节点的行可以折叠/展开。
+     * 收起的是「显示层级」，不会改变术语树的真实父子关系。
+     */
+    function ParentPicker(props) {
+      const { terms, value, onChange, t } = props
+      const [open, setOpen] = useState(false)
+      const [hoverId, setHoverId] = useState(null)
+      const [collapsedIds, setCollapsedIds] = useState(() => new Set())
+      const wrapRef = useRef(null)
+
+      useEffect(() => {
+        if (!open || typeof document === 'undefined') return
+        const onDown = (event) => {
+          const el = wrapRef.current
+          if (el && event.target && el.contains(event.target)) return
+          setOpen(false)
+        }
+        document.addEventListener('mousedown', onDown, true)
+        document.addEventListener('touchstart', onDown, true)
+        return () => {
+          document.removeEventListener('mousedown', onDown, true)
+          document.removeEventListener('touchstart', onDown, true)
+        }
+      }, [open])
+
+      const rows = useMemo(() => {
+        const byId = new Map(terms.map((term) => [term.id, term]))
+        const children = new Map()
+        const roots = []
+        for (const term of terms) {
+          const pid = term.parentId && byId.has(term.parentId) && term.parentId !== term.id ? term.parentId : null
+          if (pid === null) roots.push(term)
+          else {
+            if (!children.has(pid)) children.set(pid, [])
+            children.get(pid).push(term)
+          }
+        }
+        const order = (a, b) =>
+          String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
+          String(a.term || '').localeCompare(String(b.term || ''))
+        roots.sort(order)
+        for (const list of children.values()) list.sort(order)
+        const out = []
+        const seen = new Set()
+        // 被折叠父节点盖住的整棵子树：不能出现在列表里，也不能被后面的兜底逻辑当成孤儿重新挂到根级。
+        const hidden = new Set()
+        const hideSubtree = (term) => {
+          if (hidden.has(term.id)) return
+          hidden.add(term.id)
+          for (const kid of children.get(term.id) || []) hideSubtree(kid)
+        }
+        const walk = (term, depth) => {
+          if (seen.has(term.id)) return
+          seen.add(term.id)
+          const kids = (children.get(term.id) || []).filter((kid) => !seen.has(kid.id))
+          out.push({ id: term.id, term: term.term, depth, hasChildren: kids.length > 0 })
+          if (collapsedIds.has(term.id)) {
+            for (const kid of kids) hideSubtree(kid)
+          } else {
+            for (const kid of kids) walk(kid, depth + 1)
+          }
+        }
+        for (const root of roots) walk(root, 0)
+        // 数据里有环、孤儿时兜底为顶层，避免任何术语被漏掉
+        for (const term of terms) {
+          if (!seen.has(term.id) && !hidden.has(term.id)) walk(term, 0)
+        }
+        return out
+      }, [terms, collapsedIds])
+
+      const selectedTerm = value !== null && value !== '' ? terms.find((term) => term.id === value) : null
+      const empty = value === null || (value !== '' && !selectedTerm)
+      const label = empty
+        ? t('collect.parentPlaceholder')
+        : value === ''
+          ? t('collect.root')
+          : pathOf(terms, value).join(' › ') || selectedTerm.term
+
+      const toggle = (id, event) => {
+        if (event) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+        setCollapsedIds((prev) => {
+          const next = new Set(prev)
+          if (next.has(id)) next.delete(id)
+          else next.add(id)
+          return next
+        })
+      }
+
+      return h(
+        'span',
+        { ref: wrapRef, style: s.pickerWrap, 'data-dsh-terms-picker': 'true' },
+        h(
+          'button',
+          {
+            type: 'button',
+            style: Object.assign({}, s.pickerTrigger, empty ? s.pickerTriggerEmpty : {}),
+            'aria-haspopup': 'listbox',
+            'aria-expanded': open,
+            'aria-label': t('picker.listLabel'),
+            'data-dsh-terms-picker-trigger': 'true',
+            onClick: () => setOpen((v) => !v),
+          },
+          h('span', { style: s.pickerText }, label),
+          h('span', { style: { fontSize: '10px', opacity: 0.75, flex: '0 0 auto' } }, open ? '▴' : '▾'),
+        ),
+        open
+          ? h(
+              'div',
+              {
+                role: 'listbox',
+                'aria-label': t('picker.listLabel'),
+                style: s.pickerPopup,
+                'data-dsh-terms-picker-popup': 'true',
+              },
+              h(
+                'div',
+                {
+                  role: 'option',
+                  'aria-selected': value === '',
+                  'data-picker-option': 'root',
+                  style: Object.assign({}, s.pickerOption, {
+                    borderBottom: '1px solid #e5e7eb',
+                    borderRadius: '4px',
+                    marginBottom: '3px',
+                    background: value === '' ? '#e8f0fe' : hoverId === '__root__' ? '#eef4ff' : 'transparent',
+                  }),
+                  onMouseEnter: () => setHoverId('__root__'),
+                  onMouseLeave: () => setHoverId(null),
+                  onClick: () => {
+                    onChange('')
+                    setOpen(false)
+                  },
+                },
+                h('span', { style: s.pickerCaretLeaf }),
+                h('span', { style: Object.assign({}, s.pickerTermText, { fontWeight: 600 }) }, '🌳 ' + t('collect.root')),
+                value === '' ? h('span', { style: s.pickerCheck }, '✓') : null,
+              ),
+              rows.map((row) => {
+                const active = value === row.id
+                const isCollapsed = collapsedIds.has(row.id)
+                return h(
+                  'div',
+                  {
+                    key: row.id,
+                    role: 'option',
+                    'aria-selected': active,
+                    'data-picker-option': row.id,
+                    'data-depth': row.depth,
+                    title: pathOf(terms, row.id).join(' › '),
+                    style: Object.assign({}, s.pickerOption, {
+                      paddingLeft: 6 + row.depth * 16 + 'px',
+                      background: active ? '#e8f0fe' : hoverId === row.id ? '#eef4ff' : 'transparent',
+                    }),
+                    onMouseEnter: () => setHoverId(row.id),
+                    onMouseLeave: () => setHoverId(null),
+                    onClick: () => {
+                      onChange(row.id)
+                      setOpen(false)
+                    },
+                  },
+                  row.hasChildren
+                    ? h(
+                        'span',
+                        {
+                          'aria-hidden': 'true',
+                          'data-picker-toggle': row.id,
+                          title: t(isCollapsed ? 'picker.expand' : 'picker.collapse'),
+                          style: s.pickerCaret,
+                          onClick: (event) => toggle(row.id, event),
+                        },
+                        isCollapsed ? '▸' : '▾',
+                      )
+                    : h('span', { style: s.pickerCaretLeaf }),
+                  h('span', { style: s.pickerTermText }, row.term),
+                  active ? h('span', { style: s.pickerCheck }, '✓') : null,
+                )
+              }),
+            )
+          : null,
+      )
+    }
+
     function TermsPanelSafe(props) {
       return h(PanelBoundary, null, h(TermsPanel, props))
     }
@@ -1289,6 +1655,7 @@ window.__ModuleLoader__.load({
       const t = scope.locale.bind(NS)
       const cwd = useWorkspaceRoot(scope, sessionId)
       const doc = useTermsDoc(cwd)
+      const sessionsById = useSessionsById(scope)
       const [collectOpen, setCollectOpen] = useState(false)
       const [collectText, setCollectText] = useState('')
       const [parentId, setParentId] = useState(null)
@@ -1317,8 +1684,8 @@ window.__ModuleLoader__.load({
         if (toastTimer.current) clearTimeout(toastTimer.current)
       }, [])
 
-      /** 醒目的保存提示：固定在面板可视区顶部居中，停留约 2.8 秒后再淡出。 */
-      const showToast = (text) => {
+      /** 醒目的保存提示：固定在面板可视区顶部居中，停留后再淡出；保存理解的提示停留 4.5 秒，避免一眼错过。 */
+      const showToast = (text, holdMs) => {
         if (toastTimer.current) clearTimeout(toastTimer.current)
         let rect = null
         try {
@@ -1334,7 +1701,7 @@ window.__ModuleLoader__.load({
             setToast(null)
             toastTimer.current = null
           }, 300)
-        }, 2800)
+        }, typeof holdMs === 'number' ? holdMs : 2800)
       }
 
       const selected = doc && doc.selectedId ? doc.terms.find((term) => term.id === doc.selectedId) : null
@@ -1445,8 +1812,6 @@ window.__ModuleLoader__.load({
       }
       if (!doc) return h('div', { style: s.panel })
 
-      const parentOptions = doc.terms.slice(0, 800)
-
       const addTerms = async () => {
         const manual = parseTerms(collectText)
         if (manual.length === 0 && doc.staged.length === 0) return
@@ -1461,24 +1826,42 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const saveNote = async () => {
+      /**
+       * 保存我的理解。
+       * mode='save'：普通保存；若术语还是「草稿」且这次写了非空内容，保存成功后自动转为「学习中」。
+       * mode='known'：保存的同时把状态标记为「已掌握」。
+       */
+      const persistNote = async (mode) => {
         if (!selected) return
+        if (doc.busy) return
         const value = noteDraft
+        const targetId = selected.id
+        const markKnown = mode === 'known'
+        let promoted = false
+        let savedStatus = ''
         const ok = await store.commit(
           cwd,
           (draft) => {
-            const hit = draft.find((term) => term.id === selected.id)
-            if (hit) {
-              hit.note = value
-              hit.updatedAt = nowIso()
+            const hit = draft.find((term) => term.id === targetId)
+            if (!hit) return draft
+            hit.note = value
+            hit.updatedAt = nowIso()
+            if (markKnown) {
+              hit.status = 'known'
+            } else if (hit.status === 'draft' && value.trim() !== '') {
+              hit.status = 'learning'
+              promoted = true
             }
+            savedStatus = hit.status
             return draft
           },
           t,
         )
         if (ok) {
-          beacon('note.saved', { chars: value.length })
-          showToast(t('toast.noteSaved'))
+          beacon('note.saved', { chars: value.length, mode: markKnown ? 'known' : 'save', status: savedStatus })
+          if (markKnown) showToast(t('toast.knownSaved'), 4500)
+          else if (promoted) showToast(t('toast.noteSavedLearning'), 4500)
+          else showToast(t('toast.noteSaved'), 4500)
         }
       }
 
@@ -1518,6 +1901,49 @@ window.__ModuleLoader__.load({
         if (doc.selectedId === targetId) store.select(cwd, null)
       }
 
+      /** 点击「来源会话」胶囊：跳到那条会话，回看当时完整的解释。 */
+      const jumpSource = (source) => {
+        const sid = source && source.sessionId ? String(source.sessionId) : ''
+        if (!sid) {
+          showToast(t('toast.noSession'))
+          return
+        }
+        const result = jumpToSession(scope, sid)
+        beacon('source.jump', { sessionId: sid, ok: result.ok, error: result.error || '' })
+        if (result.ok) {
+          showToast(fmt(t('toast.jumped'), { title: sessionLabel(sessionsById, sid) }))
+        } else {
+          showToast(fmt(t('toast.jumpFailed'), { detail: result.error || '' }))
+        }
+      }
+
+      /** 面板内快捷键：Ctrl/⌘+S 保存；Ctrl/⌘+Alt+S 保存并标记已掌握。焦点在「我的理解」里时直接生效，不必去点按钮。 */
+      const handlePanelKeyDown = (event) => {
+        if (!event || event.isComposing) return
+        const key = String(event.key || '').toLowerCase()
+        if (key !== 's') return
+        if (!(event.ctrlKey || event.metaKey)) return
+        if (event.shiftKey) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.repeat) return
+        if (event.altKey) persistNote('known')
+        else persistNote('save')
+      }
+
+      const sourceList = selected && Array.isArray(selected.sources) ? selected.sources.filter((src) => src && typeof src === 'object') : []
+      const sourceGroups = []
+      const quotes = []
+      for (const src of sourceList) {
+        const sid = typeof src.sessionId === 'string' ? src.sessionId : ''
+        if (sid && !sourceGroups.some((group) => group.id === sid)) {
+          sourceGroups.push({ id: sid, label: sessionLabel(sessionsById, sid) })
+        }
+        const text = typeof src.quote === 'string' ? src.quote.trim() : ''
+        if (text && quotes.indexOf(text) === -1) quotes.push(text)
+      }
+      if (quotes.length > 4) quotes.length = 4
+
       const toastStyle = toast
         ? {
             position: 'fixed',
@@ -1549,7 +1975,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: s.panel, 'data-dsh-terms-panel': 'true', ref: panelRef },
+        { style: s.panel, 'data-dsh-terms-panel': 'true', ref: panelRef, onKeyDown: handlePanelKeyDown },
         h('style', null, TOAST_CSS),
         h(
           'div',
@@ -1622,22 +2048,15 @@ window.__ModuleLoader__.load({
                 { style: s.row },
                 h('span', { style: { fontWeight: 600 } }, t('collect.title')),
                 h('span', { style: s.muted }, t('collect.parent')),
-                h(
-                  'select',
-                  {
-                    style: s.select,
-                    value: parentId === null ? '__pick__' : parentId,
-                    onChange: (event) => {
-                      setParentTouched(true)
-                      setParentId(event.target.value)
-                    },
+                h(ParentPicker, {
+                  terms: doc.terms,
+                  value: parentId,
+                  onChange: (next) => {
+                    setParentTouched(true)
+                    setParentId(next)
                   },
-                  h('option', { value: '__pick__', disabled: true }, t('collect.parentPlaceholder')),
-                  h('option', { value: '' }, t('collect.root')),
-                  parentOptions.map((term) =>
-                    h('option', { key: term.id, value: term.id }, pathOf(doc.terms, term.id).join(' › ')),
-                  ),
-                ),
+                  t,
+                }),
                 h(
                   'button',
                   {
@@ -1807,22 +2226,56 @@ window.__ModuleLoader__.load({
                   doc.focusId === selected.id ? '◉ ' + t('focus.label') : '◎ ' + t('focus.set'),
                 ),
               ),
-              selected.sources && selected.sources[0] && selected.sources[0].quote
+              sourceList.length > 0
                 ? h(
                     'div',
                     {
-                      style: {
-                        borderLeft: `2px solid ${color.border}`,
-                        paddingLeft: '8px',
-                        color: color.muted,
-                        fontSize: '11.5px',
-                        lineHeight: 1.5,
-                        maxHeight: '54px',
-                        overflow: 'auto',
-                        whiteSpace: 'pre-wrap',
-                      },
+                      style: { display: 'flex', flexDirection: 'column', gap: '5px', borderLeft: `2px solid ${color.border}`, paddingLeft: '8px' },
+                      'data-dsh-terms-sources': 'true',
                     },
-                    `${t('node.source')}：${selected.sources[0].quote}`,
+                    h(
+                      'div',
+                      { style: Object.assign({}, s.row, { gap: '5px' }) },
+                      h('span', { style: s.muted }, t('node.sourceSessions') + '：'),
+                      sourceGroups.length > 0
+                        ? sourceGroups.map((group) =>
+                            h(
+                              'button',
+                              {
+                                key: group.id,
+                                type: 'button',
+                                style: s.sourceChip,
+                                title: t('node.jumpTitle') + '\n' + group.id,
+                                'data-source-session': group.id,
+                                onClick: () => jumpSource({ sessionId: group.id }),
+                              },
+                              h('span', { 'aria-hidden': 'true' }, '↗'),
+                              h(
+                                'span',
+                                { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '220px' } },
+                                group.label,
+                              ),
+                            ),
+                          )
+                        : h('span', { style: s.muted }, t('node.sourceUnknown')),
+                    ),
+                    quotes.map((quote, index) =>
+                      h(
+                        'div',
+                        {
+                          key: 'quote-' + index,
+                          style: {
+                            color: color.muted,
+                            fontSize: '11.5px',
+                            lineHeight: 1.5,
+                            maxHeight: '54px',
+                            overflow: 'auto',
+                            whiteSpace: 'pre-wrap',
+                          },
+                        },
+                        `${t('node.sourceQuote')}：${quote}`,
+                      ),
+                    ),
                   )
                 : null,
               h(
@@ -1863,8 +2316,26 @@ window.__ModuleLoader__.load({
                 { style: s.row },
                 h(
                   'button',
-                  { type: 'button', style: s.primary, disabled: doc.busy, onClick: saveNote },
+                  {
+                    type: 'button',
+                    style: s.primary,
+                    disabled: doc.busy,
+                    title: t('note.saveTip'),
+                    onClick: () => persistNote('save'),
+                  },
                   doc.busy ? t('note.saving') : t('note.save'),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    style: s.noteKnown,
+                    disabled: doc.busy,
+                    title: t('note.knownTip'),
+                    'data-dsh-terms-known': 'true',
+                    onClick: () => persistNote('known'),
+                  },
+                  selected.status === 'known' ? t('note.knownDone') : t('note.known'),
                 ),
                 h(
                   'button',
@@ -1890,6 +2361,11 @@ window.__ModuleLoader__.load({
                   },
                   t('node.delete'),
                 ),
+              ),
+              h(
+                'div',
+                { style: Object.assign({}, s.muted, { fontSize: '11px', lineHeight: 1.4 }) },
+                t('note.shortcutHint'),
               ),
             )
           : selected
