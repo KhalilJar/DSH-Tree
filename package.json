@@ -1,6 +1,6 @@
 {
   "name": "dsh-terms",
-  "version": "0.1.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "术语树：把回复里不懂的新名词收成工作区里的知识树（术语=键，我的理解=值）。",

@@ -193,7 +193,7 @@ npm test                 # 先由 pretest 重新构建 client.js，再跑全部 
 ## 发布（GitHub Actions）
 
 - **CI**：`.github/workflows/ci.yml` 在推送到 `main`、Pull Request 或手动触发时，用 Node.js 22 从源码构建 `client.js`，运行 `check:client` 和全部测试。
-- **Release**：`.github/workflows/release.yml` 在推送 `v*` 标签时运行。它先校验标签与 `package.json` 的 `version` 一致（例如版本 `0.1.0` 对应标签 `v0.1.0`），再构建 `client.js`、运行测试、执行 `npm pack`，核对压缩包里的 `package/client.js` 与刚构建的产物哈希一致，最后用工作流自带的 `GITHUB_TOKEN` 创建 GitHub Release 并附加 `dsh-terms-<版本>.tgz`。
+- **Release**：`.github/workflows/release.yml` 在推送 `v*` 标签时运行。它先校验标签与 `package.json` 的 `version` 一致（例如版本 `1.0.1` 对应标签 `v1.0.1`），再构建 `client.js`、运行测试、执行 `npm pack`，核对压缩包里的 `package/client.js` 与刚构建的产物哈希一致，最后用工作流自带的 `GITHUB_TOKEN` 创建 GitHub Release 并附加 `dsh-terms-<版本>.tgz`。
 - **发版步骤**：把 `package.json` 的 `version` 改成 `X.Y.Z` 并提交 → `git tag vX.Y.Z` → `git push origin main vX.Y.Z`。构建产物只出现在 Actions 运行产物与 Releases 附件里，不提交到 Git 仓库；工作流失败时不会创建 Release。
 
 ## 客户端源码结构
