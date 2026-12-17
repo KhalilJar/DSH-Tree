@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-test-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check tag matches package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "${expected}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${expected}"
+            exit 1
+          fi
+
+      - name: Build client runtime from source
+        run: npm run build:client
+
+      - name: Verify generated runtime is current
+        run: npm run check:client
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Pack release tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          npm pack --pack-destination dist
+          tarball="$(ls dist/*.tgz)"
+          echo "Packed ${tarball}"
+          tar -tzf "${tarball}" | grep -qx 'package/client.js'
+          local_sha="$(sha256sum client.js | awk '{print $1}')"
+          packed_sha="$(tar -xOf "${tarball}" package/client.js | sha256sum | awk '{print $1}')"
+          if [ "${local_sha}" != "${packed_sha}" ]; then
+            echo "::error::Packed client.js does not match the freshly built runtime"
+            exit 1
+          fi
+          echo "Verified package/client.js (sha256 ${local_sha})"
+
+      - name: Publish to GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tarball="$(ls dist/*.tgz)"
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${tarball}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "${tarball}" \
+              --verify-tag \
+              --title "dsh-terms ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

@@ -111,13 +111,25 @@ Client 通过 `ctx.locale.register('dsh-terms', { zh: ZH, en: EN })` 注册词�
 
 ## 安装
 
-本地目录安装（推荐，方便改代码）：
+### 使用者：安装 GitHub Releases 里的成品包
+
+源码仓库只保存源码、测试和构建脚本，不保存运行时生成物 `client.js`。正式发布时由 GitHub Actions 从源码构建、测试并打包，把 `dsh-terms-<版本>.tgz` 附加到仓库的 **Releases**。下载该压缩包后，在 DSH 中安装这个 `.tgz` 并启用插件即可。
+
+### 开发者：从源码构建后本地安装
+
+克隆仓库后先构建一次（仓库里没有 `client.js`，构建需要 Node.js 22 或更高版本）：
+
+```powershell
+npm run build:client
+```
+
+然后安装本地目录（方便改代码）：
 
 ```text
 plugin_manager install_bundle → target: "<本仓库根目录>"   # 解析到包含 package.json 的目录
 ```
 
-安装后到插件页启用。修改客户端源码后要先运行 `npm run build:client` 重新生成根目录的 `client.js`（不要直接改生成物）；`client.js` 更新后当前桌面端会自动热重载，若界面没有更新，刷新页面或重启应用即可。
+安装后到插件页启用。修改 `src/client/` 源码后要重新运行 `npm run build:client` 生成根目录的 `client.js`（不要直接改生成物）；`client.js` 更新后当前桌面端会自动热重载，若界面没有更新，刷新页面或重启应用即可。本地生成的 `client.js` 与 `dist/` 均被 `.gitignore` 忽略，不会进入 Git。
 
 > 注意：Host 端只依赖宿主本来就有的 `webServer` 服务，不 import 任何 `@deepseek-ai/*` 包，避免 `link:`/`file:` 安装时被当成 npm 依赖去解析。客户端构建器、运行时与测试同样不依赖第三方 npm 包。
 
@@ -143,7 +155,7 @@ node --check index.js
 npm run build:client     # 从 src/client/**/*.cjs 生成根 client.js（当前 48 个模块）
 npm run check:client     # 只读校验 client.js 是否最新，不写盘
 node --check client.js
-npm test                 # 先校验产物最新，再跑全部 Node 测试
+npm test                 # 先由 pretest 重新构建 client.js，再跑全部 Node 测试
 ```
 
 脚本一览：
@@ -152,8 +164,9 @@ npm test                 # 先校验产物最新，再跑全部 Node 测试
 | --- | --- |
 | `npm run build:client` | 运行 `node tools/build-client.mjs`，从 `src/client/**/*.cjs` 重新生成根目录 `client.js`；零第三方依赖。 |
 | `npm run check:client` | 运行 `node tools/build-client.mjs --check`，在内存中合成并与现有产物比较，不写盘。 |
-| `npm run pretest` | 自动运行 `npm run check:client`；产物过期时不继续测试。 |
-| `npm test` | 先由 `pretest` 校验产物，再运行 `node --test tests/*.test.mjs`。 |
+| `npm run pretest` | `npm test` 前自动运行 `node tools/build-client.mjs`，先生成/更新根目录 `client.js`；全新克隆无需手工预构建。 |
+| `npm test` | 先由 `pretest` 构建产物，再运行 `node --test tests/*.test.mjs`。 |
+| `npm run prepack` | `npm pack` 前自动运行 `node tools/build-client.mjs`，保证发布压缩包里的 `client.js` 来自当前源码。 |
 
 当前共 **10 个测试文件、98 个 Node 自动测试，98/98 通过**（Host 14 个、客户端及其它 84 个），全部使用 Node 内置 `node:test`/断言，不需要安装第三方测试包：
 
@@ -177,13 +190,19 @@ npm test                 # 先校验产物最新，再跑全部 Node 测试
 - 改动界面、选区、快捷键、宿主接入、主题或兼容性后，仍需在真实桌面端按本地使用手册手动回归，不能仅凭自动测试通过宣称真机已验收。
 - `src/client/state/lifecycle.cjs` 与 `src/client/perf/*` 当前是测试/基准用的独立模型，未接入生产 store 或界面；生产读写仍走 `state/store.cjs` 现行链路。
 
+## 发布（GitHub Actions）
+
+- **CI**：`.github/workflows/ci.yml` 在推送到 `main`、Pull Request 或手动触发时，用 Node.js 22 从源码构建 `client.js`，运行 `check:client` 和全部测试。
+- **Release**：`.github/workflows/release.yml` 在推送 `v*` 标签时运行。它先校验标签与 `package.json` 的 `version` 一致（例如版本 `0.1.0` 对应标签 `v0.1.0`），再构建 `client.js`、运行测试、执行 `npm pack`，核对压缩包里的 `package/client.js` 与刚构建的产物哈希一致，最后用工作流自带的 `GITHUB_TOKEN` 创建 GitHub Release 并附加 `dsh-terms-<版本>.tgz`。
+- **发版步骤**：把 `package.json` 的 `version` 改成 `X.Y.Z` 并提交 → `git tag vX.Y.Z` → `git push origin main vX.Y.Z`。构建产物只出现在 Actions 运行产物与 Releases 附件里，不提交到 Git 仓库；工作流失败时不会创建 Release。
+
 ## 客户端源码结构
 
 宿主只加载插件 `package.json` 的单个 `"./client"` 脚本，因此客户端采用「**源码多模块 + 零依赖构建器合成单文件**」：
 
 - **可维护源码**：`src/client/` 下共 **48 个 CommonJS 文件（`.cjs`）**，其中 `locales/` 的 2 个是中英文运行期词典；每个源码文件职责集中并各自 `module.exports`。
 - **构建器**：`tools/build-client.mjs`，无第三方依赖，仅用 Node 内置模块；递归收集 `src/client/**/*.cjs`，用 Node 的 `vm` 做语法校验、静态检查相对 `require` 与 `react` 外部依赖，再生成根目录 `client.js`（带 `window.__ModuleLoader__.load({ id: 'dsh-terms', factory })` 包装与轻量模块运行时）。
-- **生成物**：根目录 `client.js`，**自动生成、请勿手改**（当前约 263037 bytes / 48 modules），手工改动会在下次构建时被覆盖；发布/安装仍只依赖这个单文件，DSH 不需要认识 `src/`。
+- **生成物**：根目录 `client.js`，**自动生成、请勿手改**（当前约 263037 bytes / 48 modules），手工改动会在下次构建时被覆盖。它只存在于本地开发工作区、CI 构建环境以及 Release 压缩包中，**不纳入 Git 版本控制**；安装/发布仍只依赖这个单文件，DSH 不需要认识 `src/`。
 - **Host 端**：`index.js` 保持单文件，负责 `terms.json` 读取、规整、原子写与回环 HTTP 接口；模块化只发生在客户端源码。
 - **已移除旧文件**：根级（`src/client/` 下）旧 `store.cjs`、`api.cjs` 已删除，不要引用或恢复；现行 store 在 `state/store.cjs`，传输/仓储在 `data/`。
 - **依赖方向**：`domain/` 是纯业务规则；`data/` 只负责传输与仓储（`httpTransport.cjs` 是唯一业务 `fetch`；`beacon.cjs` 是独立诊断例外）；`state/` 含纯 reducer、编排执行器 store，以及尚未接入生产的参考生命周期模型；`host/` 负责宿主服务探测与异常收敛；`components/` 以展示组件为主，`TermsPanel` 是唯一大型工作台容器；`CollectAction`/`SelectionCollect` 是受限的宿主动作桥；`session.cjs`/`selection.cjs` 是仍与宿主和 store 有耦合的兼容薄门面。客户端分层规则以 `src/client/` 源码与 `tests/client-architecture.test.mjs` 为准。

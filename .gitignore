@@ -21,8 +21,13 @@
 # 4) 依赖与打包产物
 node_modules/
 .pnpm-store/
+/dist/
 *.tgz
 *.tar.gz
+
+# 客户端运行期生成物：只由 tools/build-client.mjs 从 src/client/ 合成；
+# 不提交、不发布到仓库源码，由 GitHub Actions 在发布时构建并挂到 Releases。
+/client.js
 
 # 5) 日志、临时文件与备份
 *.log
