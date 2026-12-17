@@ -5,7 +5,7 @@
 > 起因：一轮回答丢出 3 个新名词，你手动一问一答，下一轮又冒出 3 个——回头全忘了谁挂在谁下面。
 > 这个插件让你把名词从回复里「摘」下来，按父子关系攒成树，每个节点再补上自己的一句话理解。
 
-完整操作说明、手势表、数据结构和接口错误码见 [使用手册](docs/dsh-terms-使用手册.md)；客户端分层、依赖规则、48 个模块地图与维护清单见 [客户端模块化架构](docs/客户端模块化架构.md)。当前工作台的构建标识是 **`v9-atelier`**。
+本 README 是仓库内唯一公开说明；更完整的操作手册与内部架构文档只在本地 `docs/` 维护，不随仓库发布。当前工作台的构建标识是 **`v9-atelier`**。
 
 ## 功能
 
@@ -106,7 +106,7 @@ Client 通过 `ctx.locale.register('dsh-terms', { zh: ZH, en: EN })` 注册词�
 
 - 写盘是**临时文件 + rename** 的原子写，不会写一半留下坏文件。Host 读入/写入会用归一化逻辑规整字段：悬空 `parentId` 置 `null`、打断父子环、未知状态归为 `draft` 等。
 - 提交带 `rev` 版本号，冲突时 Host 返回 `409 TERMS_CONFLICT` + 最新文档（不写入），Client 刷新到最新版本并提示重试，**不会自动重试或合并**，需要用户看清最新内容后再次操作。真实 Host 的读取、归一化、原子写与接口格式本轮未改。
-- Host 规整上限：最多 5000 个节点；`id` 128 字符、`term` 200 字符、`note` 4000 字符、`aliases` 最多 20 条（每个 200 字符）；每个节点 `sources` 最多保留 50 条，每条 `sessionId` / `messageId` / `turn` / `quote` 分别截到 200 / 200 / 64 / 500 字符。客户端向已有节点追加来源时只保留最后 20 条。整份 POST 请求体上限 2 MiB。详见 [使用手册](docs/dsh-terms-使用手册.md) 的「数据与接口」章。
+- Host 规整上限：最多 5000 个节点；`id` 128 字符、`term` 200 字符、`note` 4000 字符、`aliases` 最多 20 条（每个 200 字符）；每个节点 `sources` 最多保留 50 条，每条 `sessionId` / `messageId` / `turn` / `quote` 分别截到 200 / 200 / 64 / 500 字符。客户端向已有节点追加来源时只保留最后 20 条。整份 POST 请求体上限 2 MiB。
 - 树按**工作区**保存，同一工作区的不同会话共用这一份文件；焦点、选中项、待收词与待收框、父节点选择、未保存的理解草稿、侧栏宽度、折叠/专注写状态等只在客户端内存，不写入文件，也没有实时推送。
 
 ## 安装
@@ -130,7 +130,7 @@ Host 用宿主 `webServer` 在**本机回环**上起了一个接口，Client 通
 | GET | `/api/dsh-terms/tree?cwd=<绝对路径>` | 读取整棵树，文件不存在返回空文档 |
 | POST | `/api/dsh-terms/tree` | 提交整棵树；需回环地址 + `x-dsh-terms: 1` 请求头；`rev` 不匹配返回 409 |
 
-POST 的请求体是 `{ cwd, doc }`，语义为**整树覆盖**：成功时 Host 把 `rev` 写成当前值 + 1、`updatedAt` 写成服务器当前时间，并返回 `{ ok: true, file, doc }`。Client 用同源相对路径调用；Host 对 POST 的实际校验是回环 `remoteAddress`（`127.0.0.1` / `::1` / `localhost`，先去 `::ffff:` 前缀）与固定请求头 `x-dsh-terms: 1`。冲突返回 `409` 且 `error.code` 为 `TERMS_CONFLICT`，其它错误码、字段限制和数据结构以 [使用手册](docs/dsh-terms-使用手册.md) 为准。
+POST 的请求体是 `{ cwd, doc }`，语义为**整树覆盖**：成功时 Host 把 `rev` 写成当前值 + 1、`updatedAt` 写成服务器当前时间，并返回 `{ ok: true, file, doc }`。Client 用同源相对路径调用；Host 对 POST 的实际校验是回环 `remoteAddress`（`127.0.0.1` / `::1` / `localhost`，先去 `::ffff:` 前缀）与固定请求头 `x-dsh-terms: 1`。冲突返回 `409` 且 `error.code` 为 `TERMS_CONFLICT`，其它错误码、字段限制和数据结构以 `index.js` 实现为准。
 
 客户端的诊断上报使用独立的 `/api/dsh-terms/beacon` 通道（`beacon.cjs`），只记录诊断事件，不属于业务读写接口。
 
@@ -174,7 +174,7 @@ npm test                 # 先校验产物最新，再跑全部 Node 测试
 
 - 自动化测试都在 Node 层完成；使用合成数据、内存 mock 宿主/传输/存储，不代表真实 DSH 桌面端交互已验收。本次文档同步复跑的是 `check:client` 与 `npm test`。
 - v9 工作台整理阶段另借助项目 harness 的 **jsdom** 与**真实 Chromium 静态预览**做过辅助检查；这仍不等同真实 DSH 窗口的全面视觉、手势、输入法或宿主热重载验收。
-- 改动界面、选区、快捷键、宿主接入、主题或兼容性后，仍需在真实桌面端按 [使用手册](docs/dsh-terms-使用手册.md) 手动回归，不能仅凭自动测试通过宣称真机已验收。
+- 改动界面、选区、快捷键、宿主接入、主题或兼容性后，仍需在真实桌面端按本地使用手册手动回归，不能仅凭自动测试通过宣称真机已验收。
 - `src/client/state/lifecycle.cjs` 与 `src/client/perf/*` 当前是测试/基准用的独立模型，未接入生产 store 或界面；生产读写仍走 `state/store.cjs` 现行链路。
 
 ## 客户端源码结构
@@ -186,7 +186,7 @@ npm test                 # 先校验产物最新，再跑全部 Node 测试
 - **生成物**：根目录 `client.js`，**自动生成、请勿手改**（当前约 263037 bytes / 48 modules），手工改动会在下次构建时被覆盖；发布/安装仍只依赖这个单文件，DSH 不需要认识 `src/`。
 - **Host 端**：`index.js` 保持单文件，负责 `terms.json` 读取、规整、原子写与回环 HTTP 接口；模块化只发生在客户端源码。
 - **已移除旧文件**：根级（`src/client/` 下）旧 `store.cjs`、`api.cjs` 已删除，不要引用或恢复；现行 store 在 `state/store.cjs`，传输/仓储在 `data/`。
-- **依赖方向**：`domain/` 是纯业务规则；`data/` 只负责传输与仓储（`httpTransport.cjs` 是唯一业务 `fetch`；`beacon.cjs` 是独立诊断例外）；`state/` 含纯 reducer、编排执行器 store，以及尚未接入生产的参考生命周期模型；`host/` 负责宿主服务探测与异常收敛；`components/` 以展示组件为主，`TermsPanel` 是唯一大型工作台容器，`CollectAction`/`SelectionCollect` 是受限的宿主动作桥；`session.cjs`/`selection.cjs` 是仍与宿主和 store 有耦合的兼容薄门面。详细规则、状态流和扩展清单见 [客户端模块化架构](docs/客户端模块化架构.md)。
+- **依赖方向**：`domain/` 是纯业务规则；`data/` 只负责传输与仓储（`httpTransport.cjs` 是唯一业务 `fetch`；`beacon.cjs` 是独立诊断例外）；`state/` 含纯 reducer、编排执行器 store，以及尚未接入生产的参考生命周期模型；`host/` 负责宿主服务探测与异常收敛；`components/` 以展示组件为主，`TermsPanel` 是唯一大型工作台容器；`CollectAction`/`SelectionCollect` 是受限的宿主动作桥；`session.cjs`/`selection.cjs` 是仍与宿主和 store 有耦合的兼容薄门面。客户端分层规则以 `src/client/` 源码与 `tests/client-architecture.test.mjs` 为准。
 
 ```text
 src/client/                         48 个 .cjs
