@@ -5,7 +5,7 @@
 > 起因：一轮回答丢出 3 个新名词，你手动一问一答，下一轮又冒出 3 个——回头全忘了谁挂在谁下面。
 > 这个插件让你把名词从回复里「摘」下来，按父子关系攒成树，每个节点再补上自己的一句话理解。
 
-完整操作说明、手势表、数据结构和接口错误码见 [使用手册](docs/dsh-terms-使用手册.md)。
+完整操作说明、手势表、数据结构和接口错误码见 [使用手册](docs/dsh-terms-使用手册.md)；客户端源码结构与多模块协作约定见 [客户端模块化架构](docs/客户端模块化架构.md)。
 
 ## 功能
 
@@ -22,7 +22,7 @@
 
 ## 界面文案键（运行期）
 
-Client 通过 `ctx.locale.register('dsh-terms', { zh: ZH, en: EN })` 注册内置在 `client.js` 的 `ZH` / `EN` 字典，界面实际显示的是这份字典；`v7` 与 `v8` 新增的按键、来源、Toast、选择器文案也都只在内联字典中。仓库里的 `locale/*.json` 是独立语言文件，**不是运行期真源**，可能缺键或与界面不一致，以 `client.js` 为准。
+Client 通过 `ctx.locale.register('dsh-terms', { zh: ZH, en: EN })` 注册字典，界面实际显示的是这份字典；`v7` 与 `v8` 新增的按键、来源、Toast、选择器文案也都只在内联字典中。源码真源是 `src/client/locales/zh.cjs` 与 `src/client/locales/en.cjs`，它们会被构建进根目录的 `client.js`。仓库里的 `locale/*.json` 是独立语言文件，**不是运行期真源**，可能缺键或与界面不一致。
 
 | 文案键 | 中文值 | 用在哪里 |
 | --- | --- | --- |
@@ -110,7 +110,7 @@ Client 通过 `ctx.locale.register('dsh-terms', { zh: ZH, en: EN })` 注册内�
 plugin_manager install_bundle → target: "D:\DSH-Tree"   # 本仓库根目录，即 package.json 所在目录
 ```
 
-安装后到插件页启用；客户端源码保存后当前桌面端会自动热重载（诊断信标里能看到新的构建标识），若界面没有更新，刷新页面或重启应用即可。
+安装后到插件页启用。修改客户端源码后要先运行 `npm run build:client` 重新生成根目录的 `client.js`（不要直接改生成物）；`client.js` 更新后当前桌面端会自动热重载，若界面没有更新，刷新页面或重启应用即可。
 
 > 注意：Host 端只依赖宿主本来就有的 `webServer` 服务，不 import 任何 `@deepseek-ai/*` 包，避免 `link:`/`file:` 安装时被当成 npm 依赖去解析。
 
@@ -130,9 +130,37 @@ POST 的请求体是 `{ cwd, doc }`，语义为**整树覆盖**：成功时 Host
 ```powershell
 cd D:\DSH-Tree
 node --check index.js
+npm run build:client     # 从 src/client/**/*.cjs 生成 client.js
+npm run check:client     # 只校验 client.js 是否最新，不写盘
 node --check client.js
-node --test tests/*.test.mjs
+npm test                 # 先校验产物最新，再跑 Host API、客户端模块与布局测试
 ```
+
+`npm test` 会自动执行 `pretest`（`npm run check:client`）。除 `node --test` 外，开发机 `_diag/harness/`（被 `.gitignore` 忽略）里还有两套 jsdom 行为验证脚本，用来在真实 React 18 下回放收词、快捷键、Toast 等交互。
+
+## 客户端源码结构
+
+宿主只加载单个 `./client` 脚本，因此客户端采用「**源码多模块 + 零依赖构建器合成单文件**」：
+
+- **可维护源码**：`src/client/`，21 个 CommonJS 文件（`.cjs`），按职责拆分；每个文件都有明确的 `module.exports`。
+- **构建器**：`tools/build-client.mjs`，无第三方依赖；递归收集 `src/client/**/*.cjs`，做语法校验与静态 `require` 检查，再生成根目录 `client.js`（带 `window.__ModuleLoader__.load({ id: 'dsh-terms', factory })` 包装和简易模块运行时，仅把 `react` 交给宿主解析）。
+- **生成物**：根目录 `client.js`，**自动生成、请勿手改**，改动会在下次构建时被覆盖；打包/安装仍只依赖这一个文件，DSH 不需要认识 `src/`。
+- **Host 端**：`index.js` 只有约 330 行，负责 `terms.json` 的读取、规整、原子写与回环 HTTP 接口，暂不再拆。
+- **测试**：`tests/terms.test.mjs` 覆盖 Host API；`tests/client-modules.test.mjs` 覆盖 `utils`、`layout`、`store.stage` 与产物同步。`_diag/harness/` 是开发机额外的 jsdom 冒烟脚本，不随仓库发布。
+
+```
+src/client/
+├─ index.cjs                 入口：注册右栏标签、三个 slot、locale
+├─ constants.cjs runtime.cjs 常量；React/hooks（唯一 require('react') 的文件）
+├─ api.cjs store.cjs         回环 API 调用；按 cwd 分桶的唯一可写状态（load/commit/stage/addCollected）
+├─ session.cjs selection.cjs 工作区/会话读取与跳转；划词来源校验
+├─ utils.cjs layout.cjs styles.cjs beacon.cjs
+├─ locales/                  zh.cjs / en.cjs（构建进 bundle 的运行期字典）
+└─ components/               Tip、PanelBoundary、ParentPicker、TermGraph、TermsPanel、
+                             CollectAction、DockButton、SelectionCollect
+```
+
+模块边界、依赖方向与多 agent 分工建议见 [docs/客户端模块化架构.md](docs/客户端模块化架构.md)。
 
 ## 边界
 
